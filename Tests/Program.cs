@@ -2,6 +2,7 @@ using ElevatorAction.Api;
 using ElevatorAction.Business;
 using ElevatorAction.Data;
 using ElevatorAction.Presentation;
+using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 
 static void Check(bool condition, string message)
@@ -26,6 +27,9 @@ static GameApi CreateShootingGame(int level, double roll)
         game.StartSelectedLevel(level);
     return game;
 }
+
+static GamePadState Controller(float x = 0f, float y = 0f, Buttons buttons = 0) =>
+    new(new Vector2(x, y), Vector2.Zero, 0f, 0f, buttons);
 
 static void Advance(GameApi game, int frames, bool crouch = false)
 {
@@ -55,6 +59,48 @@ Check(GameplayControls.Read(leftAlt, noKeys).Jump &&
       GameplayControls.Read(new KeyboardState(Keys.E, Keys.F), noKeys) is
           { Interact: true, ActivateRespawnPoint: true },
     "Alt should trigger a new jump, X should not, and crouch and interaction controls must still work.");
+var controller = Controller(0.8f, 0.8f,
+    Buttons.A | Buttons.B | Buttons.X | Buttons.Y | Buttons.RightShoulder);
+var controllerInput = GameplayControls.Read(noKeys, noKeys, controller);
+Check(controllerInput is
+    { Horizontal: 1, Up: true, Down: false, Fire: true, Crouch: true, Jump: true,
+        Interact: true, ActivateRespawnPoint: true },
+    "The Xbox stick and face buttons should trigger the agreed gameplay controls.");
+var heldControllerInput = GameplayControls.Read(noKeys, noKeys, controller, controller);
+Check(heldControllerInput is
+    { Horizontal: 1, Up: true, Fire: false, Crouch: true, Jump: false,
+        Interact: false, ActivateRespawnPoint: false },
+    "Holding controller buttons should retain movement and crouching without repeating press actions.");
+var dpadController = Controller(buttons: Buttons.DPadLeft | Buttons.DPadDown);
+Check(GameplayControls.Read(noKeys, noKeys, dpadController) is { Horizontal: -1, Down: true, Up: false } &&
+      GameplayControls.Read(noKeys, noKeys, Controller(0.39f, -0.39f)) is
+          { Horizontal: 0, Up: false, Down: false } &&
+      GameplayControls.Read(new KeyboardState(Keys.Right), noKeys, dpadController).Horizontal == 0,
+    "The D-pad, stick dead zone, and opposing keyboard and controller movement should work.");
+var menuPad = Controller(y: 0.8f, buttons: Buttons.A | Buttons.Start | Buttons.LeftShoulder);
+var menuInput = ControllerControls.ReadMenu(menuPad, default);
+Check(menuInput is { Confirm: true, Back: false, Pause: true, Vertical: -1, Page: -1 } &&
+      ControllerControls.ReadMenu(menuPad, menuPad) is
+          { Confirm: false, Pause: false, Vertical: 0, Page: 0 } &&
+      ControllerControls.ReadMenu(Controller(y: -0.8f, buttons: Buttons.B | Buttons.RightShoulder), menuPad) is
+          { Back: true, Vertical: 1, Page: 1 } &&
+      ControllerControls.ReadMenu(Controller(buttons: Buttons.DPadDown), default).Vertical == 1 &&
+      ControllerControls.ReadMenu(Controller(y: 0.39f), default).Vertical == 0,
+    "Controller menu actions should trigger once per press, including direction changes and page skips.");
+var controllerTitleMenu = new TitleMenu();
+controllerTitleMenu.Move(ControllerControls.ReadMenu(Controller(buttons: Buttons.DPadDown), default).Vertical,
+    Array.Empty<int>());
+if (ControllerControls.ReadMenu(Controller(buttons: Buttons.A), default).Confirm)
+    controllerTitleMenu.Confirm(Array.Empty<int>());
+Check(controllerTitleMenu.IsLevelSelect, "The D-pad and A button should navigate and select title-menu options.");
+var confirmPad = Controller(buttons: Buttons.A);
+Check(ControllerControls.ReadMenu(confirmPad, default).Confirm &&
+      !GameplayControls.Read(noKeys, noKeys, confirmPad, confirmPad).Jump,
+    "Holding the confirm button when entering gameplay must not also trigger a jump.");
+var controllerGame = CreateGame();
+controllerGame.Update(GameplayControls.Read(noKeys, noKeys, Controller(buttons: Buttons.X)), 0.4f);
+Check(controllerGame.State.Enemies.Single().Defeated,
+    "Firing with the controller should defeat a guard through the normal gameplay update.");
 Check(GameRules.ElevatorRoofHeight >= CharacterAnimation.StandingHeight + 8f &&
       GameRules.ElevatorRoofHeight < GameRules.CeilingHeight &&
       GameRules.ElevatorShaftTopY(production.State.FloorCount) < GameRules.FloorY(production.State.FloorCount - 1) - GameRules.ElevatorRoofHeight,

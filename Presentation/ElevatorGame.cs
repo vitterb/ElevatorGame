@@ -58,6 +58,8 @@ public sealed class ElevatorGame : Game
     private readonly Texture2D[] _propSheets = new Texture2D[3];
     private KeyboardState _previousKeyboard;
     private MouseState _previousMouse;
+    private GamePadState _previousController;
+    private bool _controllerWasActive;
     private float _cameraOffset;
     private bool _showCredits = true;
     private bool _showTitle = true;
@@ -196,11 +198,16 @@ public sealed class ElevatorGame : Game
         var mouse = Mouse.GetState();
         var previousMouse = _previousMouse;
         _previousMouse = mouse;
+        var controller = IsActive ? GamePad.GetState(PlayerIndex.One, GamePadDeadZone.None) : default;
+        var previousController = _controllerWasActive ? _previousController : controller;
+        _controllerWasActive = IsActive;
+        _previousController = controller;
+        var controllerMenu = ControllerControls.ReadMenu(controller, previousController);
         if (_showCredits)
         {
-            if (Pressed(keyboard, Keys.Enter))
+            if (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm)
                 _showCredits = false;
-            else if (Pressed(keyboard, Keys.Escape))
+            else if (Pressed(keyboard, Keys.Escape) || controllerMenu.Back)
             {
                 if (_showLogin)
                     Exit();
@@ -217,7 +224,7 @@ public sealed class ElevatorGame : Game
             if (_showLogin)
                 UpdateLogin(keyboard);
             else
-                UpdateTitle(keyboard);
+                UpdateTitle(keyboard, controllerMenu);
             UpdateMusic();
             _previousKeyboard = keyboard;
             base.Update(gameTime);
@@ -236,19 +243,19 @@ public sealed class ElevatorGame : Game
             Exit();
         else if (State.ProgressError is not null)
         {
-            if (State.ProgressConflict && Pressed(keyboard, Keys.M))
+            if (State.ProgressConflict && (Pressed(keyboard, Keys.M) || controllerMenu.Pause))
             {
                 StartSelectedMission(new TitleSelection(TitleAction.LogOut));
                 _showTitle = true;
             }
-            else if (!State.ProgressConflict && Pressed(keyboard, Keys.Enter))
+            else if (!State.ProgressConflict && (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm))
                 _api.RetryProgressSave();
             UpdateMusic();
             _previousKeyboard = keyboard;
             base.Update(gameTime);
             return;
         }
-        else if (Pressed(keyboard, Keys.M) || titleButtonPressed)
+        else if (Pressed(keyboard, Keys.M) || controllerMenu.Pause || titleButtonPressed)
         {
             _titleMenu.Show(_missionStarted, _api.SavedCheckpoint is not null);
             _showTitle = true;
@@ -261,15 +268,20 @@ public sealed class ElevatorGame : Game
         }
 
         if (State.Won && LevelCompleteScreen.CanContinue(_getawayVictoryPlayer.State) &&
-            (Pressed(keyboard, Keys.Enter) || completionClick == LevelCompleteAction.NextLevel))
+            (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm ||
+             completionClick == LevelCompleteAction.NextLevel))
         {
             _getawayVictoryPlayer.Stop();
             _api.NextLevel();
+            previousController = controller;
         }
-        else if (State.Lost && Pressed(keyboard, Keys.Enter))
+        else if (State.Lost && (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm))
+        {
             _api.Reset();
+            previousController = controller;
+        }
 
-        _api.Update(GameplayControls.Read(keyboard, _previousKeyboard),
+        _api.Update(GameplayControls.Read(keyboard, _previousKeyboard, controller, previousController),
             (float)gameTime.ElapsedGameTime.TotalSeconds);
         UpdateMusic();
         if (State.GetawayStartedThisUpdate)
@@ -370,37 +382,39 @@ public sealed class ElevatorGame : Game
         }
     }
 
-    private void UpdateTitle(KeyboardState keyboard)
+    private void UpdateTitle(KeyboardState keyboard, ControllerMenuInput controller)
     {
         if (_pendingStart is TitleSelection pending)
         {
-            if (Pressed(keyboard, Keys.Escape) || Pressed(keyboard, Keys.N))
+            if (Pressed(keyboard, Keys.Escape) || Pressed(keyboard, Keys.N) || controller.Back)
                 _pendingStart = null;
-            else if (Pressed(keyboard, Keys.Enter) || Pressed(keyboard, Keys.Y))
+            else if (Pressed(keyboard, Keys.Enter) || Pressed(keyboard, Keys.Y) || controller.Confirm)
             {
                 _pendingStart = null;
                 StartSelectedMission(pending);
             }
             return;
         }
-        if (Pressed(keyboard, Keys.Escape))
+        if (Pressed(keyboard, Keys.Escape) || controller.Back)
         {
             if (!_titleMenu.Back())
                 Exit();
             return;
         }
         var selectable = _api.SelectableLevels;
-        if (_titleMenu.IsLevelSelect && Pressed(keyboard, Keys.PageUp))
+        if (_titleMenu.IsLevelSelect && (Pressed(keyboard, Keys.PageUp) || controller.Page < 0))
             _titleMenu.Move(-10, selectable);
-        else if (_titleMenu.IsLevelSelect && Pressed(keyboard, Keys.PageDown))
+        else if (_titleMenu.IsLevelSelect && (Pressed(keyboard, Keys.PageDown) || controller.Page > 0))
             _titleMenu.Move(10, selectable);
-        else if (Pressed(keyboard, Keys.Up) || Pressed(keyboard, Keys.W) ||
-            (_titleMenu.IsLevelSelect && (Pressed(keyboard, Keys.Left) || Pressed(keyboard, Keys.A))))
+        else if (Pressed(keyboard, Keys.Up) || Pressed(keyboard, Keys.W) || controller.Vertical < 0 ||
+            (_titleMenu.IsLevelSelect &&
+             (Pressed(keyboard, Keys.Left) || Pressed(keyboard, Keys.A) || controller.Horizontal < 0)))
             _titleMenu.Move(-1, selectable);
-        else if (Pressed(keyboard, Keys.Down) || Pressed(keyboard, Keys.S) ||
-                 (_titleMenu.IsLevelSelect && (Pressed(keyboard, Keys.Right) || Pressed(keyboard, Keys.D))))
+        else if (Pressed(keyboard, Keys.Down) || Pressed(keyboard, Keys.S) || controller.Vertical > 0 ||
+                 (_titleMenu.IsLevelSelect &&
+                  (Pressed(keyboard, Keys.Right) || Pressed(keyboard, Keys.D) || controller.Horizontal > 0)))
             _titleMenu.Move(1, selectable);
-        if (!Pressed(keyboard, Keys.Enter))
+        if (!Pressed(keyboard, Keys.Enter) && !controller.Confirm)
             return;
         var selection = _titleMenu.Confirm(selectable, _api.HasCheatLevelAccess);
         if ((selection.Action == TitleAction.NewGame || selection.Action == TitleAction.PlaySelectedLevel) &&
@@ -521,12 +535,12 @@ public sealed class ElevatorGame : Game
         if (State.ProgressError is not null)
         {
             if (State.ProgressConflict)
-                DrawOverlay("SAVE CONFLICT", "M DISCARD AND SIGN IN  -  ESC TO QUIT");
+                DrawOverlay("SAVE CONFLICT", "M / START DISCARD AND SIGN IN  -  ESC QUIT");
             else
-                DrawOverlay("SAVE FAILED", "ENTER TO RETRY  -  ESC TO QUIT");
+                DrawOverlay("SAVE FAILED", "ENTER / A RETRY  -  ESC TO QUIT");
         }
         else if (State.Lost)
-            DrawOverlay("SHIFT OVER", "ENTER TO TRY AGAIN");
+            DrawOverlay("SHIFT OVER", "ENTER / A TO TRY AGAIN");
 
         if (State.ProgressError is null)
             DrawTitleButton();
@@ -546,7 +560,7 @@ public sealed class ElevatorGame : Game
         CreditsText("COPILOT", 300, name);
         CreditsText("ART / MUSIC", 356, heading);
         CreditsText("CHATGPT 6.2 SOL MEDIUM", 383, name);
-        CreditsText("PRESS ENTER TO CONTINUE", 453, new Color(112, 225, 222));
+        CreditsText("ENTER / A TO CONTINUE", 453, new Color(112, 225, 222));
     }
 
     private void CreditsText(string value, int y, Color color) =>
@@ -568,7 +582,7 @@ public sealed class ElevatorGame : Game
             Text("REPLACE SAVED RUN?", 45, 283, 2, new Color(238, 198, 129));
             Text("CURRENT LEVEL AND LIVES RESET", 45, 330, 1, Color.White);
             Text("COMPLETED LEVELS STAY SAVED", 45, 350, 1, Color.White);
-            Text("ENTER YES  ESC NO", 45, 420, 1, new Color(174, 193, 195));
+            Text("ENTER / A YES  ESC / B NO", 45, 420, 1, new Color(174, 193, 195));
             return;
         }
         if (_titleMenu.IsLevelSelect)
@@ -581,11 +595,11 @@ public sealed class ElevatorGame : Game
             {
                 var level = _api.SelectableLevels[_titleMenu.SelectedLevelIndex];
                 Text($"LEVEL {level}", 45, 324, 3, new Color(255, 213, 135));
-                Text("UP DOWN TO SELECT", 45, 374, 1, new Color(217, 210, 192));
-                Text("PGUP PGDN CHANGE 10", 45, 394, 1, new Color(217, 210, 192));
-                Text("ENTER TO PLAY", 45, 414, 1, new Color(217, 210, 192));
+                Text("UP DOWN / DPAD TO SELECT", 45, 374, 1, new Color(217, 210, 192));
+                Text("PGUP PGDN / LB RB CHANGE 10", 45, 394, 1, new Color(217, 210, 192));
+                Text("ENTER / A TO PLAY", 45, 414, 1, new Color(217, 210, 192));
             }
-            Text("ESC TO BACK", 45, 446, 1, new Color(174, 193, 195));
+            Text("ESC / B TO BACK", 45, 446, 1, new Color(174, 193, 195));
             return;
         }
 
@@ -608,7 +622,7 @@ public sealed class ElevatorGame : Game
                 Text(">", 45, 283 + index * 30, 2, color);
             Text(label, 65, 283 + index * 30, 2, color);
         }
-        Text("UP DOWN  ENTER", 45, 456, 1, new Color(174, 193, 195));
+        Text("UP DOWN / DPAD   ENTER / A", 45, 456, 1, new Color(174, 193, 195));
     }
 
     private void DrawLogin()
@@ -882,7 +896,10 @@ public sealed class ElevatorGame : Game
             if (!point.Closed && State.JumpHeight < 25f &&
                 Math.Abs(State.FloorPosition - point.Floor) < 0.2f &&
                 Math.Abs(State.PlayerX - point.X) <= SpawnInteractionRadius)
-                Text("E SEAL", x - 18, y - 62, 1, new Color(245, 206, 132));
+            {
+                var prompt = _previousController.IsConnected ? "Y / E SEAL" : "E SEAL";
+                Text(prompt, x - prompt.Length * 3, y - 62, 1, new Color(245, 206, 132));
+            }
         }
     }
 
@@ -922,7 +939,8 @@ public sealed class ElevatorGame : Game
             Glow(x, y - 64, 46, 28, color * 0.6f);
             Fill(x - 10, y - 72, 20, 13, new Color(9, 20, 29));
             Fill(x - 10, y - 72, 20, 2, color);
-            Text("F", x - 2, y - 68, 1, color);
+            Text(_previousController.IsConnected ? "RB" : "F",
+                x - (_previousController.IsConnected ? 6 : 2), y - 68, 1, color);
             Text(active ? "CHECKPOINT ACTIVE" : "CHECKPOINT", x - 46, y - 83, 1, color);
         }
     }
@@ -1084,12 +1102,17 @@ public sealed class ElevatorGame : Game
             State.JumpHeight == 0f && State.RespawnPoints.Any(point =>
                 Math.Abs(State.FloorPosition - point.Floor) < 0.05f &&
                 Math.Abs(State.PlayerX - point.X) <= RespawnPointInteractionRadius))
-            Text("F SET CHECKPOINT", 24, 98, 1, new Color(255, 202, 112));
+            Text(_previousController.IsConnected ? "F / RB SET CHECKPOINT" : "F SET CHECKPOINT",
+                24, 98, 1, new Color(255, 202, 112));
 
         if (State.IsOnElevatorRoof)
-            Text("ROOF: W/S LIFT  A/D EXIT AT FLOOR", 24, 492, 1, new Color(238, 198, 129));
+            Text(_previousController.IsConnected ? "ROOF: STICK LIFT / EXIT AT FLOOR" :
+                "ROOF: W/S LIFT  A/D EXIT AT FLOOR", 24, 492, 1, new Color(238, 198, 129));
 
-        Text("A/D MOVE   W/S LIFT/STAIRS   ALT JUMP   SPACE FIRE   C/CTRL CROUCH   E SEAL", 24, 510, 1, new Color(119, 145, 165));
+        Text(_previousController.IsConnected
+                ? "STICK/DPAD MOVE/LIFT  A JUMP  X FIRE  B CROUCH  Y SEAL  RB CHECKPOINT"
+                : "A/D MOVE   W/S LIFT/STAIRS   ALT JUMP   SPACE FIRE   C/CTRL CROUCH   E SEAL",
+            24, 510, 1, new Color(119, 145, 165));
         Text($"PLAYER {_login.Username}", 545, 510, 1, new Color(119, 145, 165));
     }
 
@@ -1100,7 +1123,8 @@ public sealed class ElevatorGame : Game
             hovered ? new Color(200, 159, 93) : new Color(116, 100, 74));
         Fill(TitleButtonBounds.X + 1, TitleButtonBounds.Y + 1, TitleButtonBounds.Width - 2,
             TitleButtonBounds.Height - 2, new Color(9, 16, 30));
-        Text("TITLE MENU  M", TitleButtonBounds.X + 34, TitleButtonBounds.Y + 11, 1,
+        Text(_previousController.IsConnected ? "MENU M / START" : "TITLE MENU  M",
+            TitleButtonBounds.X + 34, TitleButtonBounds.Y + 11, 1,
             hovered ? new Color(255, 213, 135) : new Color(217, 210, 192));
     }
 
@@ -1112,7 +1136,8 @@ public sealed class ElevatorGame : Game
         if (!State.IsOnElevatorRoof && !State.IsFallingInElevatorShaft &&
             shaftDistance >= 25f && shaftDistance < 60f &&
             Math.Abs(State.FloorPosition - floor) < 0.001f)
-            Text("W/S CALL", (int)shaftX - 24, (int)FloorY(floor) - 65, 1, Color.White);
+            Text(_previousController.IsConnected ? "STICK / W/S CALL" : "W/S CALL",
+                (int)shaftX - 24, (int)FloorY(floor) - 65, 1, Color.White);
     }
 
     private void DrawGetawayCar()
@@ -1143,6 +1168,8 @@ public sealed class ElevatorGame : Game
         _spriteBatch.Draw(_levelCompleteScreen, new Rectangle(0, 0, ScreenWidth, ScreenHeight), Color.White);
         DrawLevelCompleteText(LevelCompleteScreen.CaseHeading(State.LevelNumber), 330, 289, 390, false);
         DrawLevelCompleteText(LevelCompleteScreen.IntelCount(State.Intel, State.RequiredIntel), 560, 366, 100, true);
+        if (_previousController.IsConnected)
+            Text("A NEXT   START MENU", 165, 467, 1, new Color(238, 198, 129));
         if (!LevelCompleteScreen.CanContinue(_getawayVictoryPlayer.State))
         {
             var button = LevelCompleteScreen.NextButton;

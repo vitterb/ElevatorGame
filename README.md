@@ -27,6 +27,21 @@ dotnet run
 - **Escape**: quit during a mission or from the main title menu
 - **Enter**: continue after completing a level, or restart after losing. On the completion screen, you can also click **Next Level** or **Title Menu**.
 
+### Xbox controller
+
+Connect a controller as player one. Keyboard controls remain available; account sign-in and registration still require the keyboard.
+
+- **Left stick / D-pad**: move, call or control elevators, ride escalators, and navigate menus
+- **A**: jump; confirm in menus, continue credits, restart, or start the next level
+- **X**: fire
+- **B**: hold to crouch; cancel or go back in menus
+- **Y**: seal a nearby guard entrance
+- **Right bumper**: activate a nearby checkpoint
+- **Menu / Start**: pause and open the title menu
+- **Left / right bumper** in level select: move ten levels at a time
+
+On a save error, **A** retries. For a save conflict, **Menu / Start** discards the unsaved progress and returns to sign-in. From the startup credits, **B** exits; from the main title menu, **B** also exits.
+
 ## Accounts and saved games
 
 Accounts are local to this computer. Usernames contain 3–16 ASCII letters or digits and are case-insensitive; passwords contain 8–64 printable ASCII characters and are case-sensitive. There is no password recovery or online sync. Passwords are stored as salted hashes, but local files are not encrypted or protected from someone with access to the same Windows account.

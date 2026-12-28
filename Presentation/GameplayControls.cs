@@ -5,14 +5,15 @@ namespace ElevatorAction.Presentation;
 
 public static class GameplayControls
 {
-    public static GameInput Read(KeyboardState keyboard, KeyboardState previous)
+    public static GameInput Read(KeyboardState keyboard, KeyboardState previous,
+        GamePadState controller = default, GamePadState previousController = default)
     {
         bool Pressed(Keys key) => keyboard.IsKeyDown(key) && !previous.IsKeyDown(key);
 
         var horizontal = 0;
-        if (keyboard.IsKeyDown(Keys.Left) || keyboard.IsKeyDown(Keys.A))
+        if (keyboard.IsKeyDown(Keys.Left) || keyboard.IsKeyDown(Keys.A) || ControllerControls.Left(controller))
             horizontal--;
-        if (keyboard.IsKeyDown(Keys.Right) || keyboard.IsKeyDown(Keys.D))
+        if (keyboard.IsKeyDown(Keys.Right) || keyboard.IsKeyDown(Keys.D) || ControllerControls.Right(controller))
             horizontal++;
 
         // AltGr can report LeftControl together with RightAlt.
@@ -20,12 +21,13 @@ public static class GameplayControls
             (keyboard.IsKeyDown(Keys.LeftControl) && !keyboard.IsKeyDown(Keys.RightAlt));
         return new GameInput(
             horizontal,
-            keyboard.IsKeyDown(Keys.Up) || keyboard.IsKeyDown(Keys.W),
-            keyboard.IsKeyDown(Keys.Down) || keyboard.IsKeyDown(Keys.S),
-            Pressed(Keys.Space),
-            keyboard.IsKeyDown(Keys.C) || crouchControl,
-            Pressed(Keys.LeftAlt) || Pressed(Keys.RightAlt),
-            Pressed(Keys.E),
-            Pressed(Keys.F));
+            keyboard.IsKeyDown(Keys.Up) || keyboard.IsKeyDown(Keys.W) || ControllerControls.Up(controller),
+            keyboard.IsKeyDown(Keys.Down) || keyboard.IsKeyDown(Keys.S) || ControllerControls.Down(controller),
+            Pressed(Keys.Space) || ControllerControls.Pressed(controller, previousController, Buttons.X),
+            keyboard.IsKeyDown(Keys.C) || crouchControl || controller.IsButtonDown(Buttons.B),
+            Pressed(Keys.LeftAlt) || Pressed(Keys.RightAlt) ||
+                ControllerControls.Pressed(controller, previousController, Buttons.A),
+            Pressed(Keys.E) || ControllerControls.Pressed(controller, previousController, Buttons.Y),
+            Pressed(Keys.F) || ControllerControls.Pressed(controller, previousController, Buttons.RightShoulder));
     }
 }
