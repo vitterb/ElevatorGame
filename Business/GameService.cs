@@ -59,25 +59,43 @@ public sealed class GameService
         _state.MutableEscalators.Clear();
         _state.MutableElevators.Clear();
         _state.MutableRespawnPoints.Clear();
+        _state.MutableWalls.Clear();
         _transports.Clear();
         var elevatorDefinitions = level.Elevators.Count == 0
             ? new[] { new ElevatorDefinition(0, level.FloorCount - 1, 0) }
-            : level.Elevators.OrderBy(car => car.BottomFloor).ToArray();
-        var nextFloor = 0;
+            : level.Elevators.ToArray();
         foreach (var definition in elevatorDefinitions)
         {
-            if (definition.BottomFloor != nextFloor || definition.TopFloor < definition.BottomFloor ||
+            if (definition.BottomFloor < 0 || definition.TopFloor < definition.BottomFloor ||
                 definition.TopFloor >= level.FloorCount || definition.StartFloor < definition.BottomFloor ||
                 definition.StartFloor > definition.TopFloor || !float.IsFinite(definition.X) ||
-                definition.X < 80f || definition.X > GameRules.ScreenWidth - 80f)
-                throw new ArgumentException("Elevator sections must cover the building without gaps or overlaps.");
+                definition.X < 80f || definition.X > GameRules.ScreenWidth - 80f ||
+                _state.Elevators.Any(car => car.BottomFloor <= definition.TopFloor &&
+                    car.TopFloor >= definition.BottomFloor &&
+                    Math.Abs(car.X - definition.X) < 2 * GameRules.ElevatorCallRadius))
+                throw new ArgumentException("Elevators must have valid ranges and distinct, well-spaced shafts.");
             var car = new ElevatorCar(definition.BottomFloor, definition.TopFloor, definition.StartFloor, definition.X);
             _state.MutableElevators.Add(car);
             _transports.Add(car, new TransportController(_state, car));
-            nextFloor = definition.TopFloor + 1;
         }
-        if (nextFloor != level.FloorCount)
-            throw new ArgumentException("Elevator sections must cover the building without gaps or overlaps.");
+        if (Enumerable.Range(0, level.FloorCount).Any(floor =>
+                _state.Elevators.Count(car => floor >= car.BottomFloor && floor <= car.TopFloor) is
+                    0 or > GameRules.MaximumElevatorsPerFloor))
+            throw new ArgumentException("Each floor must be served by one to three elevators.");
+        if (level.Walls.Count > 1)
+            throw new ArgumentException("A level can have at most one wall.");
+        foreach (var wall in level.Walls)
+        {
+            if (wall.Floor < 0 || wall.Floor >= level.FloorCount || !float.IsFinite(wall.X) ||
+                wall.X < 80f || wall.X > GameRules.ScreenWidth - 80f ||
+                (wall.Floor == _playerStart.Floor &&
+                 Math.Abs(wall.X - _playerStart.X) < GameRules.WallHalfWidth + GameRules.CharacterWallRadius) ||
+                _state.Elevators.Any(car => wall.Floor >= car.BottomFloor && wall.Floor <= car.TopFloor &&
+                    Math.Abs(car.X - wall.X) <
+                    GameRules.ElevatorCallRadius + GameRules.WallHalfWidth + GameRules.CharacterWallRadius))
+                throw new ArgumentException("Walls must be on valid floors and clear of elevator call zones.");
+            _state.MutableWalls.Add(wall);
+        }
         _state.PlayerX = _playerStart.X;
         _state.FloorPosition = _playerStart.Floor;
         _state.IntroElapsed = _playerStart.ParachuteArrival ? 0f : GameRules.IntroDuration;
@@ -90,15 +108,29 @@ public sealed class GameService
                 _state.Elevators.Any(car => car.BottomFloor <= escalator.LowerFloor + 1 &&
                     car.TopFloor >= escalator.LowerFloor &&
                     Math.Min(escalator.LowerX, escalator.UpperX) < car.X + 25f &&
-                    Math.Max(escalator.LowerX, escalator.UpperX) > car.X - 25f))
+                    Math.Max(escalator.LowerX, escalator.UpperX) > car.X - 25f) ||
+                _state.Walls.Any(wall => (wall.Floor == escalator.LowerFloor ||
+                                          wall.Floor == escalator.LowerFloor + 1) &&
+                    wall.X >= Math.Min(escalator.LowerX, escalator.UpperX) -
+                        GameRules.EscalatorEntranceRadius - GameRules.WallHalfWidth &&
+                    wall.X <= Math.Max(escalator.LowerX, escalator.UpperX) +
+                        GameRules.EscalatorEntranceRadius + GameRules.WallHalfWidth))
                 throw new ArgumentException("Escalators must connect valid floors outside the elevator shaft.");
             _state.MutableEscalators.Add(new Escalator(escalator.LowerFloor, escalator.LowerX, escalator.UpperX));
         }
-        if (_state.Elevators.Skip(1).Any(car =>
-                !_state.Escalators.Any(stair => stair.LowerFloor == car.BottomFloor - 1)))
+        var transferFloors = Enumerable.Range(1, level.FloorCount - 1)
+            .Where(floor => !_state.Elevators.Any(car =>
+                car.BottomFloor < floor && car.TopFloor >= floor))
+            .ToArray();
+        if (transferFloors.Any(floor =>
+                !_state.Escalators.Any(stair => stair.LowerFloor == floor - 1)))
             throw new ArgumentException("Elevator sections must be connected by escalators.");
         foreach (var door in level.Doors)
+        {
+            if (_state.Walls.Any(wall => wall.Floor == door.Floor && Math.Abs(wall.X - door.X) < 60f))
+                throw new ArgumentException("File doors must be clear of walls.");
             _state.MutableDoors.Add(new Door(door.Floor, door.X));
+        }
         var spawnPoints = new Dictionary<(int Floor, float X), SpawnPoint>();
         foreach (var enemy in level.Enemies)
         {
@@ -107,6 +139,9 @@ public sealed class GameService
                 enemy.StartX >= Math.Min(escalator.LowerX, escalator.UpperX) - GameRules.SpawnEscalatorClearance &&
                 enemy.StartX <= Math.Max(escalator.LowerX, escalator.UpperX) + GameRules.SpawnEscalatorClearance))
                 throw new ArgumentException("Guard entrances must not overlap escalators.");
+            if (_state.Walls.Any(wall => wall.Floor == enemy.Floor &&
+                Math.Abs(wall.X - enemy.StartX) < GameRules.WallHalfWidth + GameRules.CharacterWallRadius))
+                throw new ArgumentException("Guard entrances must be clear of walls.");
             var location = (enemy.Floor, enemy.StartX);
             if (!spawnPoints.TryGetValue(location, out var spawnPoint))
             {
@@ -118,8 +153,11 @@ public sealed class GameService
         }
         foreach (var light in level.Lights)
             _state.MutableLights.Add(new Light(light.Floor, light.X, light.Kind));
-        foreach (var car in _state.Elevators.Skip(1))
+        foreach (var floor in transferFloors)
+        {
+            var car = _state.Elevators.First(item => floor >= item.BottomFloor && floor <= item.TopFloor);
             _state.MutableRespawnPoints.Add(new RespawnPoint(car.BottomFloor, car.X, FindRespawnX(car)));
+        }
         ResetLevel();
     }
 
@@ -248,7 +286,8 @@ public sealed class GameService
             if (Math.Abs(_state.FloorPosition - landing) < 0.04f &&
                 Math.Abs(nextX - shaftX) >= 25f)
             {
-                _state.PlayerX = Math.Clamp(nextX, 48f, 912f);
+                _state.PlayerX = _state.LimitWallMovement(landing, _state.PlayerX,
+                    Math.Clamp(nextX, 48f, 912f));
                 _state.FloorPosition = landing;
                 _state.IsOnElevatorRoof = false;
                 _state.PlayerRoofElevator = null;
@@ -271,7 +310,8 @@ public sealed class GameService
             var wasOnCar = grounded && Math.Abs(_state.PlayerX - shaftX) < 25f &&
                            Math.Abs(_state.FloorPosition - _state.ElevatorFloorPosition) < 0.001f;
             var betweenFloors = Math.Abs(_state.ElevatorFloorPosition - Math.Round(_state.ElevatorFloorPosition)) > 0.001f;
-            _state.PlayerX = Math.Clamp(_state.PlayerX + horizontal * speed * delta, 48f, 912f);
+            var nextX = Math.Clamp(_state.PlayerX + horizontal * speed * delta, 48f, 912f);
+            _state.PlayerX = _state.LimitWallMovement(_state.FloorPosition, _state.PlayerX, nextX);
             if (wasOnCar && betweenFloors)
                 _state.PlayerX = Math.Clamp(_state.PlayerX, shaftX - 24f, shaftX + 24f);
 
@@ -400,7 +440,8 @@ public sealed class GameService
                     var side = enemy.X < shaftX ? -1f : 1f;
                     enemy.Direction = side;
                     enemy.Facing = (int)side;
-                    enemy.X += side * enemy.Speed * delta;
+                    enemy.X = _state.LimitWallMovement(landing, enemy.X,
+                        enemy.X + side * enemy.Speed * delta);
                     if (Math.Abs(enemy.X - shaftX) >= 25f)
                     {
                         enemy.IsOnElevatorRoof = false;
@@ -418,7 +459,7 @@ public sealed class GameService
             else
             {
                 var wasPatrolling = enemy.Navigation == EnemyNavigation.Patrol;
-                _transports[_state.ElevatorForFloor(enemy.FloorPosition)].MoveGuard(enemy, delta);
+                _transports[GuardElevator(enemy)].MoveGuard(enemy, delta);
                 var fallingElevator = _state.Elevators.FirstOrDefault(car =>
                 {
                     var roof = car.FloorPosition + GameRules.ElevatorRoofHeight / GameRules.FloorSpacing;
@@ -447,7 +488,8 @@ public sealed class GameService
 
             var distance = _state.PlayerX - enemy.X;
             if (Math.Abs(_state.FloorPosition - enemy.FloorPosition) > 0.2f ||
-                Math.Abs(distance) > 400f || Math.Abs(distance) < 24f)
+                Math.Abs(distance) > 400f || Math.Abs(distance) < 24f ||
+                _state.WallSeparates(enemy.FloorPosition, enemy.X, _state.PlayerX))
             {
                 enemy.Facing = Math.Sign(enemy.Direction);
                 enemy.FireCooldown = 0.9f;
@@ -491,6 +533,25 @@ public sealed class GameService
         }
     }
 
+    private ElevatorCar GuardElevator(Enemy enemy)
+    {
+        if (enemy.TargetElevator is not null)
+            return enemy.TargetElevator;
+        var floor = Math.Clamp(enemy.Floor, 0, _state.FloorCount - 1);
+        var direction = floor == 0 ? 1 : floor == _state.FloorCount - 1 ? -1 : enemy.FloorDirection;
+        var destination = Math.Clamp(floor + direction, 0, _state.FloorCount - 1);
+        return _state.Elevators
+            .Where(car => floor >= car.BottomFloor && floor <= car.TopFloor &&
+                          destination >= car.BottomFloor && destination <= car.TopFloor &&
+                          !_state.WallSeparates(floor, enemy.X, car.X))
+            .MinBy(car => Math.Abs(car.X - enemy.X))
+            ?? _state.Elevators
+                .Where(car => floor >= car.BottomFloor && floor <= car.TopFloor &&
+                              !_state.WallSeparates(floor, enemy.X, car.X))
+                .MinBy(car => Math.Abs(car.X - enemy.X))
+            ?? _state.ElevatorForFloor(enemy.FloorPosition, enemy.X);
+    }
+
     private static void UpdateBlindness(Enemy enemy, float delta)
     {
         for (var i = enemy.BlindEffects.Count - 1; i >= 0; i--)
@@ -510,8 +571,27 @@ public sealed class GameService
             var shot = _state.MutableShots[i];
             var previousX = shot.X;
             shot.X += shot.Direction * (shot.Owner == ShotOwner.Player ? 520f : 300f) * delta;
+            var wall = _state.Walls
+                .Where(item => item.Floor == shot.Floor && shot.Height >= 0f &&
+                    shot.Height <= GameRules.CeilingHeight &&
+                    Math.Min(previousX, shot.X) <= item.X + GameRules.WallHalfWidth &&
+                    Math.Max(previousX, shot.X) >= item.X - GameRules.WallHalfWidth)
+                .Select(item => (WallDefinition?)item)
+                .FirstOrDefault();
+            if (wall is { } obstacle)
+            {
+                var edge = obstacle.X - shot.Direction * GameRules.WallHalfWidth;
+                shot.X = shot.Direction > 0 ? Math.Max(previousX, edge) : Math.Min(previousX, edge);
+            }
             var left = Math.Min(previousX, shot.X) - 12f;
             var right = Math.Max(previousX, shot.X) + 12f;
+            if (wall is { } blockingWall)
+            {
+                if (shot.Direction > 0)
+                    right = Math.Min(right, blockingWall.X - GameRules.WallHalfWidth);
+                else
+                    left = Math.Max(left, blockingWall.X + GameRules.WallHalfWidth);
+            }
 
             if (shot.Owner == ShotOwner.Player)
             {
@@ -552,7 +632,7 @@ public sealed class GameService
                 continue;
             }
 
-            if (shot.X < 0f || shot.X > GameRules.ScreenWidth)
+            if (wall is not null || shot.X < 0f || shot.X > GameRules.ScreenWidth)
                 _state.MutableShots.RemoveAt(i);
         }
     }
@@ -740,6 +820,7 @@ public sealed class GameService
         enemy.Navigation = EnemyNavigation.Patrol;
         foreach (var transport in _transports.Values)
             transport.Release(enemy);
+        enemy.TargetElevator = null;
         enemy.TargetEscalator = null;
         enemy.IsOnElevatorRoof = false;
         enemy.RoofElevator = null;
@@ -772,6 +853,7 @@ public sealed class GameService
         enemy.EscalatorTripsSinceElevator = 0;
         enemy.TargetEscalator = null;
         enemy.EscalatorProgress = 0f;
+        enemy.TargetElevator = null;
         enemy.IsOnElevatorRoof = false;
         enemy.RoofElevator = null;
         enemy.FallingElevator = null;

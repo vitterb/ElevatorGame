@@ -873,12 +873,16 @@ var generatedLevels = new LevelRepository();
 var hasAlternativeRoute = false;
 var hasAscendingRight = false;
 var hasAscendingLeft = false;
+var hasSingleElevatorFloor = false;
+var hasTwoElevatorFloor = false;
+var hasThreeElevatorFloor = false;
 for (var levelNumber = 1; levelNumber <= 25; levelNumber++)
 {
     var level = generatedLevels.Load(levelNumber);
     var repeated = generatedLevels.Load(levelNumber);
     Check(level.Escalators.SequenceEqual(repeated.Escalators) &&
           level.Elevators.SequenceEqual(repeated.Elevators) &&
+          level.Walls.SequenceEqual(repeated.Walls) &&
           level.Doors.SequenceEqual(repeated.Doors) &&
           level.Enemies.SequenceEqual(repeated.Enemies) &&
           level.Lights.SequenceEqual(repeated.Lights),
@@ -888,6 +892,18 @@ for (var levelNumber = 1; levelNumber <= 25; levelNumber++)
         "Every generated building must connect all adjacent floors.");
     for (var floor = 0; floor < level.FloorCount; floor++)
     {
+        var servingElevators = level.Elevators
+            .Where(car => floor >= car.BottomFloor && floor <= car.TopFloor).ToArray();
+        Check(servingElevators.Length is >= 1 and <= 3,
+            "Each floor must have at least one elevator and at most three.");
+        hasSingleElevatorFloor |= servingElevators.Length == 1;
+        hasTwoElevatorFloor |= servingElevators.Length == 2;
+        hasThreeElevatorFloor |= servingElevators.Length == 3;
+        for (var first = 0; first < servingElevators.Length; first++)
+        for (var second = first + 1; second < servingElevators.Length; second++)
+            Check(Math.Abs(servingElevators[first].X - servingElevators[second].X) >=
+                  2 * GameRules.ElevatorCallRadius,
+                "Elevators on the same floor must have independent call zones.");
         var landings = level.Escalators
             .Where(stair => stair.LowerFloor == floor || stair.LowerFloor + 1 == floor)
             .Select(stair => stair.LowerFloor == floor ? stair.LowerX : stair.UpperX)
@@ -927,6 +943,132 @@ for (var levelNumber = 1; levelNumber <= 25; levelNumber++)
 }
 Check(hasAlternativeRoute && hasAscendingRight && hasAscendingLeft,
     "Generated buildings should include alternative routes and stairs in both directions.");
+Check(hasSingleElevatorFloor && hasTwoElevatorFloor && hasThreeElevatorFloor,
+    "Generated buildings should include floors with one, two, and three elevators.");
+var wallLevelCount = 0;
+LevelDefinition? detourLevel = null;
+for (var number = 1; number <= 350; number++)
+{
+    var level = generatedLevels.Load(number);
+    Check(level.Walls.Count <= 1 && (number >= 4 || level.Walls.Count == 0),
+        "Walls should be occasional, at most one per level, and never appear before level four.");
+    Check(AllLocationsReachable(level), "Every generated file and the exit must be reachable.");
+    _ = CreateService(new FixedLevel(level));
+    if (level.Walls.Count == 0)
+        continue;
+    wallLevelCount++;
+    detourLevel ??= level;
+    var wall = level.Walls.Single();
+    var car = level.Elevators.Single(item => item.BottomFloor <= wall.Floor && item.TopFloor >= wall.Floor);
+    var door = level.Doors.Single(item => item.Floor == wall.Floor);
+    var routes = level.Escalators.Where(item => item.LowerFloor == wall.Floor - 1).ToArray();
+    Check((door.X - wall.X) * (car.X - wall.X) < 0f &&
+          routes.Any(item => item.LowerX < wall.X && item.UpperX < wall.X) &&
+          routes.Any(item => item.LowerX > wall.X && item.UpperX > wall.X),
+        "Each wall should separate a file from its elevator, with a one-floor detour on both sides.");
+}
+Check(wallLevelCount >= 20 && wallLevelCount < 175 && detourLevel is not null,
+    "Walls should appear on some, but not most, later levels.");
+
+var wallMovement = new GameApi(CreateService(new FixedLevel(WallTestLevel(400f, Array.Empty<EnemyDefinition>()))));
+wallMovement.Update(new GameInput(1, false, false, false, false), 2f);
+Check(Math.Abs(wallMovement.State.PlayerX - 478f) < 0.001f,
+    "A wall must stop movement even with a large update.");
+wallMovement.Update(new GameInput(1, false, false, false, false, true), 0.1f);
+Check(wallMovement.State.JumpHeight > 0f && Math.Abs(wallMovement.State.PlayerX - 478f) < 0.001f,
+    "Jumping must not bypass a floor-to-ceiling wall.");
+var wallFromRight = new GameApi(CreateService(new FixedLevel(WallTestLevel(600f, Array.Empty<EnemyDefinition>()))));
+wallFromRight.Update(new GameInput(-1, false, false, false, false), 2f);
+Check(Math.Abs(wallFromRight.State.PlayerX - 522f) < 0.001f,
+    "A wall must also stop movement from the right.");
+
+var guardsOnBothSides = new[]
+{
+    new EnemyDefinition(1, 450f, 450f, 450f, false),
+    new EnemyDefinition(1, 600f, 600f, 600f, false)
+};
+var wallShots = new GameApi(CreateService(new FixedLevel(WallTestLevel(400f, guardsOnBothSides))));
+wallShots.Update(new GameInput(0, false, false, true, false), 0.5f);
+Check(wallShots.State.Enemies[0].Defeated && !wallShots.State.Enemies[1].Defeated,
+    "A shot should hit a guard before the wall, not one beyond it.");
+var blockedShot = new GameApi(CreateService(new FixedLevel(WallTestLevel(400f, guardsOnBothSides[1..]))));
+blockedShot.Update(new GameInput(0, false, false, true, false), 0.5f);
+Check(!blockedShot.State.Enemies[0].Defeated && blockedShot.State.Shots.Count == 0,
+    "A wall should absorb a shot before it reaches a guard on the other side.");
+var reverseShot = new GameApi(CreateService(new FixedLevel(WallTestLevel(600f,
+    new[] { new EnemyDefinition(1, 400f, 400f, 400f, false) }))));
+reverseShot.Update(new GameInput(-1, false, false, false, false), 0f);
+reverseShot.Update(new GameInput(0, false, false, true, false), 0.5f);
+Check(!reverseShot.State.Enemies[0].Defeated && reverseShot.State.Shots.Count == 0,
+    "A wall should block shots travelling in either direction.");
+var closeWallShot = new GameApi(CreateService(new FixedLevel(WallTestLevel(478f,
+    new[] { new EnemyDefinition(1, 522f, 522f, 522f, false) }))));
+closeWallShot.Update(new GameInput(0, false, false, true, false), 0.5f);
+Check(!closeWallShot.State.Enemies[0].Defeated && closeWallShot.State.Shots.Count == 0,
+    "A shot starting inside the wall must not hit a guard on its other side.");
+var wallLights = new GameApi(CreateService(new FixedLevel(
+    WallTestLevel(400f, Array.Empty<EnemyDefinition>()) with
+    {
+        Lights = new[] { new LightDefinition(1, 450f), new LightDefinition(1, 550f) }
+    })));
+wallLights.Update(new GameInput(0, false, false, false, false, true), 0.25f);
+wallLights.Update(new GameInput(0, false, false, true, false), 0.01f);
+wallLights.Update(default, 0.5f);
+Check(wallLights.State.Lights[0].Broken && !wallLights.State.Lights[1].Broken,
+    "A high shot should hit a light before the wall, not one beyond it.");
+var blockedLight = new GameApi(CreateService(new FixedLevel(
+    WallTestLevel(400f, Array.Empty<EnemyDefinition>()) with
+    {
+        Lights = new[] { new LightDefinition(1, 550f) }
+    })));
+blockedLight.Update(new GameInput(0, false, false, false, false, true), 0.25f);
+blockedLight.Update(new GameInput(0, false, false, true, false), 0.01f);
+blockedLight.Update(default, 0.5f);
+Check(!blockedLight.State.Lights[0].Broken && blockedLight.State.Shots.Count == 0,
+    "A wall should absorb a high shot before it reaches a light on the other side.");
+
+var wallPatrol = new GameApi(CreateService(new FixedLevel(WallTestLevel(700f,
+    new[] { new EnemyDefinition(1, 48f, 912f, 450f, false) }))));
+wallPatrol.Update(default, 1f);
+Check(wallPatrol.State.Enemies[0].X <= 478f, "Patrolling guards must not pass through walls.");
+var stoppedGuardX = wallPatrol.State.Enemies[0].X;
+wallPatrol.Update(default, 0.5f);
+Check(wallPatrol.State.Enemies[0].X < stoppedGuardX,
+    "Guards should turn around rather than remain stuck at a wall.");
+var wallNavigation = new GameApi(CreateService(new FixedLevel(WallTestLevel(400f,
+    new[] { new EnemyDefinition(1, 48f, 912f, 600f) }))));
+var guardReachedLowerFloor = false;
+for (var frame = 0; frame < 900; frame++)
+{
+    wallNavigation.Update(default, 1f / 60f);
+    var guard = wallNavigation.State.Enemies[0];
+    if (!guardReachedLowerFloor && Math.Abs(guard.FloorPosition - 1f) < 0.001f)
+        Check(guard.X >= 522f, "A guard must use an accessible route rather than cross a wall.");
+    guardReachedLowerFloor |= guard.FloorPosition < 0.99f;
+}
+Check(guardReachedLowerFloor, "A guard separated from the elevator should find the stairs instead of getting stuck.");
+
+var detourWall = detourLevel!.Walls.Single();
+var detourCar = detourLevel.Elevators.Single(car =>
+    car.BottomFloor <= detourWall.Floor && car.TopFloor >= detourWall.Floor);
+var detourDoor = detourLevel.Doors.Single(door => door.Floor == detourWall.Floor);
+var detourStairs = detourLevel.Escalators.Where(stair => stair.LowerFloor == detourWall.Floor - 1).ToArray();
+var nearStair = detourStairs.Single(stair => (stair.UpperX - detourWall.X) * (detourCar.X - detourWall.X) > 0f);
+var farStair = detourStairs.Single(stair => (stair.UpperX - detourWall.X) * (detourDoor.X - detourWall.X) > 0f);
+var detourGame = new GameApi(CreateService(new FixedLevel(detourLevel with
+{
+    Enemies = Array.Empty<EnemyDefinition>(),
+    PlayerStart = new PlayerStartDefinition(detourWall.Floor, detourCar.X),
+    Elevators = detourLevel.Elevators.Select(car => car == detourCar ? car with { StartFloor = detourWall.Floor } : car).ToArray()
+})));
+WalkTo(detourGame, detourDoor.X);
+Check(detourGame.State.Intel == 0, "The file beyond a wall should not be collectible directly.");
+WalkTo(detourGame, nearStair.UpperX);
+detourGame.Update(new GameInput(0, false, true, false, false), 2.1f);
+WalkTo(detourGame, farStair.LowerX);
+detourGame.Update(new GameInput(0, true, false, false, false), 2.1f);
+WalkTo(detourGame, detourDoor.X);
+Check(detourGame.State.Intel == 1, "The file should be collectible after the short stair detour.");
 var level19 = generatedLevels.Load(19);
 var level46 = generatedLevels.Load(46);
 var level100 = generatedLevels.Load(100);
@@ -945,13 +1087,105 @@ Check(level19.Enemies.Count < level46.Enemies.Count && level46.Enemies.Count < l
     "Enemy count and respawn speed should continue increasing after the floor cap.");
 Check(level100.Enemies.GroupBy(enemy => (enemy.Floor, enemy.StartX)).All(group => group.Count() == 1),
     "Higher levels must not place multiple guards at the same entrance.");
-Check(level46.Elevators.Count == 5 &&
+Check(level46.Elevators.Count > 5 &&
       level46.Elevators.All(car => car.TopFloor - car.BottomFloor < 20 &&
                                    car.StartFloor >= car.BottomFloor && car.StartFloor <= car.TopFloor) &&
       level46.Elevators.Select(car => car.X).Distinct().Count() == 3 &&
       level46.Elevators.All(car => car.BottomFloor > 0 || car.TopFloor < level46.FloorCount - 1) &&
-      level46.Elevators.Skip(1).All(car => level46.Escalators.Any(stair => stair.LowerFloor == car.BottomFloor - 1)),
+      level46.Elevators.Take(5).Skip(1).All(car =>
+          level46.Escalators.Any(stair => stair.LowerFloor == car.BottomFloor - 1)),
     "Level 46 must have short, connected shafts in left, center, and right positions.");
+var sharedElevatorLevel = new LevelDefinition(
+    Array.Empty<DoorDefinition>(), Array.Empty<EnemyDefinition>(),
+    Array.Empty<LightDefinition>(), Array.Empty<EscalatorDefinition>())
+{
+    Elevators = new[]
+    {
+        new ElevatorDefinition(0, 4, 4, 335f),
+        new ElevatorDefinition(1, 3, 3, 496f),
+        new ElevatorDefinition(2, 4, 4, 645f)
+    }
+};
+for (var selected = 0; selected < sharedElevatorLevel.Elevators.Count; selected++)
+{
+    var definition = sharedElevatorLevel.Elevators[selected];
+    var sharedGame = new GameApi(CreateService(new FixedLevel(sharedElevatorLevel with
+    {
+        PlayerStart = new PlayerStartDefinition(2, definition.X - 40f)
+    })));
+    Check(sharedGame.State.CurrentElevator.X == definition.X,
+        "The elevator closest to the player should be selected on a shared floor.");
+    sharedGame.Update(new GameInput(0, false, true, false, false),
+        Math.Abs(definition.StartFloor - 2) / GameRules.ElevatorSpeed);
+    Check(sharedGame.State.Elevators[selected].FloorPosition == 2f &&
+          sharedGame.State.Elevators.Where((_, index) => index != selected)
+              .All(car => car.FloorPosition == car.StartFloor),
+        "Calling one of three elevators on a floor must not move either of the others.");
+    WalkTo(sharedGame, definition.X);
+    sharedGame.Update(new GameInput(0, true, false, false, false), 1f / GameRules.ElevatorSpeed);
+    Check(Math.Abs(sharedGame.State.FloorPosition - 3f) < 0.001f &&
+          sharedGame.State.Elevators[selected].FloorPosition == 3f,
+        "Each elevator on a shared floor must be boardable and independently controllable.");
+}
+var sharedGuardsLevel = sharedElevatorLevel with
+{
+    PlayerStart = new PlayerStartDefinition(4, 100f),
+    Elevators = new[]
+    {
+        new ElevatorDefinition(0, 4, 0, 335f),
+        new ElevatorDefinition(0, 4, 0, 645f)
+    },
+    Enemies = new[]
+    {
+        new EnemyDefinition(0, 300f, 300f, 300f),
+        new EnemyDefinition(0, 700f, 700f, 700f)
+    }
+};
+var sharedGuardsGame = new GameApi(CreateService(new FixedLevel(sharedGuardsLevel)));
+var sharedGuardsWhoRode = new HashSet<Enemy>();
+for (var frame = 0; frame < 60 * 20 && sharedGuardsWhoRode.Count < 2; frame++)
+{
+    sharedGuardsGame.Update(default, 1f / 60f);
+    foreach (var guard in sharedGuardsGame.State.Enemies.Where(enemy => enemy.IsRidingElevator))
+    {
+        var shaft = guard.StartX < 500f ? 335f : 645f;
+        var car = sharedGuardsGame.State.Elevators.Single(item => item.X == shaft);
+        Check(Math.Abs(guard.X - shaft) < 0.1f && Math.Abs(guard.FloorPosition - car.FloorPosition) < 0.001f,
+            "A guard must remain assigned to the elevator it called.");
+        sharedGuardsWhoRode.Add(guard);
+    }
+}
+Check(sharedGuardsWhoRode.Count == 2,
+    "Two guards on the same floor should independently use different elevators.");
+var capableCarLevel = sharedElevatorLevel with
+{
+    PlayerStart = new PlayerStartDefinition(4, 100f),
+    Elevators = new[] { new ElevatorDefinition(0, 4, 1, 335f), new ElevatorDefinition(1, 1, 1, 645f) },
+    Enemies = new[] { new EnemyDefinition(1, 645f, 645f, 645f) }
+};
+var capableCarGame = new GameApi(CreateService(new FixedLevel(capableCarLevel)));
+for (var frame = 0; frame < 60 * 20 && !capableCarGame.State.Enemies[0].IsRidingElevator; frame++)
+    capableCarGame.Update(default, 1f / 60f);
+Check(capableCarGame.State.Enemies[0].IsRidingElevator &&
+      Math.Abs(capableCarGame.State.Enemies[0].X - 335f) < 0.1f &&
+      capableCarGame.State.Elevators[1].FloorPosition == 1f,
+    "A guard should choose an elevator that can reach its destination, not a closer dead-end shaft.");
+foreach (var invalidElevators in new[]
+{
+    new[] { new ElevatorDefinition(0, 4, 0, 335f), new ElevatorDefinition(1, 3, 1, 400f) },
+    new[]
+    {
+        new ElevatorDefinition(0, 4, 0, 100f), new ElevatorDefinition(0, 4, 0, 250f),
+        new ElevatorDefinition(0, 4, 0, 400f), new ElevatorDefinition(0, 4, 0, 550f)
+    },
+    new[] { new ElevatorDefinition(0, 1, 0, 335f), new ElevatorDefinition(3, 4, 3, 645f) }
+})
+{
+    var rejected = false;
+    try { _ = CreateService(new FixedLevel(sharedElevatorLevel with { Elevators = invalidElevators })); }
+    catch (ArgumentException) { rejected = true; }
+    Check(rejected, "Elevators must have distinct call zones, cover every floor, and never exceed three per floor.");
+}
 var transferSource = generatedLevels.Load(7);
 var transferLevel = transferSource with
 {
@@ -1081,7 +1315,7 @@ Check(descentGame.State.RespawnPoints.Select(point => point.Floor).SequenceEqual
       descentGame.State.ActiveRespawnPoint is null,
     "A 100-floor mission should offer checkpoints at section boundaries without activating them.");
 RespawnPoint? previousRespawnPoint = null;
-foreach (var car in descentGame.State.Elevators.Reverse())
+foreach (var car in descentGame.State.Elevators.Take(5).Reverse())
 {
     Check(descentGame.State.FloorPosition == car.TopFloor && car.FloorPosition == car.TopFloor,
         "Each section's elevator should be available near the descending player.");
@@ -1200,6 +1434,14 @@ Check(!game.State.IsOnElevatorRoof && game.State.FloorPosition == 1f &&
       game.State.PlayerX > GameRules.ElevatorX + 25f,
     "A player should be able to step off the roof when it reaches a floor.");
 
+var roofWallLevel = escalatorLevel with { Walls = new[] { new WallDefinition(1, 650f) } };
+var roofWallGame = new GameApi(CreateService(new FixedLevel(roofWallLevel)));
+ReachElevatorRoof(roofWallGame);
+roofWallGame.Update(new GameInput(0, true, false, false, false), (1f - roofOffset) / GameRules.ElevatorSpeed);
+roofWallGame.Update(new GameInput(1, false, false, false, false), 3f);
+Check(!roofWallGame.State.IsOnElevatorRoof && Math.Abs(roofWallGame.State.PlayerX - 628f) < 0.001f,
+    "A large step off an elevator roof must not carry the player through a wall.");
+
 game = new GameApi(CreateService(new FixedLevel(escalatorLevel)));
 ReachElevatorRoof(game);
 game.Update(new GameInput(0, true, false, false, false), 3.4f / GameRules.ElevatorSpeed);
@@ -1312,6 +1554,22 @@ for (var frame = 0; frame < 60 * 6 && game.State.Enemies[0].IsOnElevatorRoof; fr
 Check(!game.State.Enemies[0].IsOnElevatorRoof && !game.State.Enemies[0].Defeated &&
       game.State.Enemies[0].FloorPosition == 1f,
     "A guard stranded on the roof should reach a floor and resume its patrol.");
+
+var roofWallGuard = new GameApi(CreateService(new FixedLevel(roofGuardLevel with
+{
+    Enemies = new[] { new EnemyDefinition(1, 380f, 522f, 380f, false) },
+    Walls = new[] { new WallDefinition(1, 335f) }
+})));
+for (var frame = 0; frame < 60 * 12 &&
+     !(roofWallGuard.State.Enemies[0].IsOnElevatorRoof &&
+       Math.Abs(roofWallGuard.State.Enemies[0].FloorPosition - 1f) < 0.02f); frame++)
+    Advance(roofWallGuard, 1, crouch: true);
+Check(roofWallGuard.State.Enemies[0].IsOnElevatorRoof &&
+      Math.Abs(roofWallGuard.State.Enemies[0].FloorPosition - 1f) < 0.02f,
+    "The guard should reach the wall floor on the elevator roof.");
+roofWallGuard.Update(default, 3f);
+Check(!roofWallGuard.State.Enemies[0].IsOnElevatorRoof && roofWallGuard.State.Enemies[0].X >= 357f,
+    "A large step off an elevator roof must not carry a guard through a wall.");
 
 game = new GameApi(CreateService(new FixedLevel(roofGuardLevel)));
 for (var frame = 0; frame < 60 * 2 && game.State.PlayerX < GameRules.ElevatorX - 1f; frame++)
@@ -2092,6 +2350,54 @@ static void WalkTo(GameApi game, float destination)
         if (game.State.IsGetawayActive)
             break;
     }
+}
+
+static LevelDefinition WallTestLevel(float playerX, IReadOnlyList<EnemyDefinition> enemies) =>
+    new(Array.Empty<DoorDefinition>(), enemies, Array.Empty<LightDefinition>(),
+        new[] { new EscalatorDefinition(0, 110f, 230f), new EscalatorDefinition(0, 800f, 680f) })
+    {
+        FloorCount = 3,
+        PlayerStart = new PlayerStartDefinition(1, playerX),
+        Elevators = new[] { new ElevatorDefinition(0, 2, 1, 335f) },
+        Walls = new[] { new WallDefinition(1, 500f) }
+    };
+
+static bool AllLocationsReachable(LevelDefinition level)
+{
+    (int Floor, int Side) Node(int floor, float x) =>
+        (floor, level.Walls.Any(wall => wall.Floor == floor && x > wall.X) ? 1 : 0);
+
+    var edges = new Dictionary<(int Floor, int Side), List<(int Floor, int Side)>>();
+    void Connect((int Floor, int Side) first, (int Floor, int Side) second)
+    {
+        if (!edges.ContainsKey(first))
+            edges[first] = new();
+        if (!edges.ContainsKey(second))
+            edges[second] = new();
+        edges[first].Add(second);
+        edges[second].Add(first);
+    }
+
+    foreach (var stair in level.Escalators)
+        Connect(Node(stair.LowerFloor, stair.LowerX), Node(stair.LowerFloor + 1, stair.UpperX));
+    foreach (var car in level.Elevators)
+        for (var floor = car.BottomFloor; floor < car.TopFloor; floor++)
+            Connect(Node(floor, car.X), Node(floor + 1, car.X));
+
+    var start = Node(level.PlayerStart.Floor, level.PlayerStart.X);
+    var visited = new HashSet<(int Floor, int Side)> { start };
+    var pending = new Queue<(int Floor, int Side)>();
+    pending.Enqueue(start);
+    while (pending.TryDequeue(out var current))
+    {
+        if (!edges.TryGetValue(current, out var neighbors))
+            continue;
+        foreach (var neighbor in neighbors)
+            if (visited.Add(neighbor))
+                pending.Enqueue(neighbor);
+    }
+    return visited.Contains(Node(0, 880f)) &&
+           level.Doors.All(door => visited.Contains(Node(door.Floor, door.X)));
 }
 
 sealed class TestLevel(int enemyFloor, float enemyX) : ILevelRepository

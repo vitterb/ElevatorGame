@@ -15,6 +15,7 @@ public sealed class LevelRepository : ILevelRepository
     private static readonly float[] EntrancePositions = { 80f, 350f, 400f, 430f, 560f, 590f, 640f, 900f };
     private static readonly float[] ShaftPositions = { 335f, GameRules.ElevatorX, 645f };
     private static readonly float[] LightPositions = { 110f, 285f, 410f, 635f, 810f };
+    private static readonly float[] WallPositions = { 400f, 440f, 520f, 560f };
 
     public LevelDefinition Load() => Load(1);
 
@@ -34,7 +35,27 @@ public sealed class LevelRepository : ILevelRepository
                 var top = Math.Min(bottom + GameRules.ElevatorSectionFloors - 1, floorCount - 1);
                 var x = sectionCount == 1 ? GameRules.ElevatorX : ShaftPositions[section % ShaftPositions.Length];
                 return new ElevatorDefinition(bottom, top, top, x);
-            }).ToArray();
+            }).ToList();
+        for (var section = 0; section < sectionCount && levelNumber >= 2; section++)
+        {
+            var primary = elevators[section];
+            var length = primary.TopFloor - primary.BottomFloor + 1;
+            if (length < 4)
+                continue;
+            var baseIndex = Array.IndexOf(ShaftPositions, primary.X);
+            var side = 1 + (levelNumber % 2 + section) % 2;
+            var startOffsetCount = Math.Min(3, length - 3);
+            var start = primary.BottomFloor + 1 + (levelNumber % startOffsetCount + section) % startOffsetCount;
+            var end = primary.TopFloor - 1;
+            elevators.Add(new ElevatorDefinition(start, end, end,
+                ShaftPositions[(baseIndex + side) % ShaftPositions.Length]));
+            if (levelNumber >= 3 && length >= 8)
+            {
+                var otherStart = Math.Max(start, primary.BottomFloor + length / 2);
+                elevators.Add(new ElevatorDefinition(otherStart, end, end,
+                    ShaftPositions[(baseIndex + (3 - side)) % ShaftPositions.Length]));
+            }
+        }
         var escalators = new List<EscalatorDefinition>();
         for (var floor = 0; floor < floorCount - 1; floor++)
         {
@@ -55,11 +76,49 @@ public sealed class LevelRepository : ILevelRepository
             }
         }
 
-        var doors = ChooseFloors(floorCount, objectiveCount, random)
+        var wallCandidates = new List<(WallDefinition Wall, float[] DoorPositions)>();
+        if (levelNumber >= 4 && levelNumber % 4 == 0)
+        {
+            for (var floor = 1; floor < floorCount - 1; floor++)
+            {
+                var cars = elevators.Where(car => floor >= car.BottomFloor && floor <= car.TopFloor).ToArray();
+                if (cars.Length != 1)
+                    continue;
+                var routes = escalators.Where(escalator => escalator.LowerFloor == floor - 1).ToArray();
+                foreach (var x in WallPositions)
+                {
+                    if (Math.Abs(cars[0].X - x) <
+                            GameRules.ElevatorCallRadius + GameRules.WallHalfWidth + GameRules.CharacterWallRadius ||
+                        !routes.Any(route => route.LowerX < x - 60f && route.UpperX < x - 60f) ||
+                        !routes.Any(route => route.LowerX > x + 60f && route.UpperX > x + 60f))
+                        continue;
+                    var positions = EntrancePositions.Where(position =>
+                        ClearOfShaftsAndWall(elevators, floor, position, x)).ToArray();
+                    var possibleDoors = positions.Where(door =>
+                        Math.Abs(door - x) >= 60f && (door - x) * (cars[0].X - x) < 0f &&
+                        positions.Count(position => Math.Abs(position - door) >= 80f) >= 4).ToArray();
+                    if (possibleDoors.Length > 0)
+                        wallCandidates.Add((new WallDefinition(floor, x), possibleDoors));
+                }
+            }
+        }
+        var selectedWall = wallCandidates.Count > 0
+            ? wallCandidates[random.Next(wallCandidates.Count)]
+            : ((WallDefinition Wall, float[] DoorPositions)?)null;
+        var walls = selectedWall is { } selected ? new[] { selected.Wall } : Array.Empty<WallDefinition>();
+        var doorFloors = ChooseFloors(floorCount, objectiveCount, random).ToArray();
+        if (selectedWall is { } wallWithDoor && !doorFloors.Contains(wallWithDoor.Wall.Floor))
+        {
+            var nearest = Enumerable.Range(0, doorFloors.Length)
+                .MinBy(index => Math.Abs(doorFloors[index] - wallWithDoor.Wall.Floor));
+            doorFloors[nearest] = wallWithDoor.Wall.Floor;
+        }
+        var doors = doorFloors
             .Select(floor =>
             {
-                var shaftX = elevators[floor / GameRules.ElevatorSectionFloors].X;
-                var positions = EntrancePositions.Where(x => Math.Abs(x - shaftX) >= 55f).ToArray();
+                var positions = selectedWall is { } wall && floor == wall.Wall.Floor
+                    ? wall.DoorPositions
+                    : EntrancePositions.Where(x => ClearOfShafts(elevators, floor, x)).ToArray();
                 return new DoorDefinition(floor, positions[random.Next(positions.Length)]);
             })
             .ToArray();
@@ -71,7 +130,9 @@ public sealed class LevelRepository : ILevelRepository
             foreach (var floor in ChooseFloors(floorCount, count, random))
             {
                 var positions = EntrancePositions.Where(x =>
-                    Math.Abs(x - elevators[floor / GameRules.ElevatorSectionFloors].X) >= 55f &&
+                    ClearOfShafts(elevators, floor, x) &&
+                    walls.All(wall => wall.Floor != floor ||
+                        Math.Abs(wall.X - x) >= GameRules.WallHalfWidth + GameRules.CharacterWallRadius) &&
                     doors.All(door => door.Floor != floor || Math.Abs(door.X - x) >= 80f) &&
                     enemies.All(enemy => enemy.Floor != floor || Math.Abs(enemy.StartX - x) >= 30f)).ToArray();
                 enemies.Add(new EnemyDefinition(floor, 48f, 912f, positions[random.Next(positions.Length)]));
@@ -83,9 +144,15 @@ public sealed class LevelRepository : ILevelRepository
                 .Select(index =>
                 {
                     var x = LightPositions[index] + random.Next(-15, 16);
-                    var shaftX = elevators[floor / GameRules.ElevatorSectionFloors].X;
-                    if (Math.Abs(x - shaftX) < 55f)
-                        x = (int)(shaftX + (x < shaftX ? -55f : 55f));
+                    var candidates = elevators
+                        .Where(car => floor >= car.BottomFloor && floor <= car.TopFloor)
+                        .SelectMany(car => new[] { car.X - 55f, car.X + 55f })
+                        .Append(x)
+                        .Concat(new[] { 110f, 810f })
+                        .Where(candidate => candidate >= 48f && candidate <= 912f &&
+                                            ClearOfShafts(elevators, floor, candidate) &&
+                                            walls.All(wall => wall.Floor != floor || Math.Abs(wall.X - candidate) >= 24f));
+                    x = (int)candidates.MinBy(candidate => Math.Abs(candidate - x));
                     return new LightDefinition(floor, x,
                         floor > 0 && (index == 1 || index == 3) ? LightKind.Chandelier : LightKind.Lamp);
                 }))
@@ -96,9 +163,17 @@ public sealed class LevelRepository : ILevelRepository
             FloorCount = floorCount,
             RequiredIntel = objectiveCount,
             Elevators = elevators,
+            Walls = walls,
             PlayerStart = new PlayerStartDefinition(floorCount - 1, 100f, true)
         };
     }
+
+    private static bool ClearOfShafts(IEnumerable<ElevatorDefinition> elevators, int floor, float x) =>
+        elevators.All(car => floor < car.BottomFloor || floor > car.TopFloor || Math.Abs(x - car.X) >= 55f);
+
+    private static bool ClearOfShaftsAndWall(IEnumerable<ElevatorDefinition> elevators, int floor, float x, float wallX) =>
+        ClearOfShafts(elevators, floor, x) &&
+        Math.Abs(x - wallX) >= GameRules.WallHalfWidth + GameRules.CharacterWallRadius;
 
     private static IEnumerable<int> ChooseFloors(int floorCount, int count, Random random)
     {

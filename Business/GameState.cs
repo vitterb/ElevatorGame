@@ -7,6 +7,10 @@ public static class GameRules
     public const int FloorCount = 5;
     public const int MaximumFloors = 100;
     public const int ElevatorSectionFloors = 20;
+    public const int MaximumElevatorsPerFloor = 3;
+    public const float ElevatorCallRadius = 60f;
+    public const float WallHalfWidth = 10f;
+    public const float CharacterWallRadius = 12f;
     public const float FloorSpacing = 88f;
     public const float GroundY = 466f;
     public const float ElevatorX = 496f;
@@ -79,6 +83,7 @@ public sealed class GameState
     internal List<Escalator> MutableEscalators { get; } = new();
     internal List<ElevatorCar> MutableElevators { get; } = new();
     internal List<RespawnPoint> MutableRespawnPoints { get; } = new();
+    internal List<WallDefinition> MutableWalls { get; } = new();
 
     public IReadOnlyList<Door> Doors => MutableDoors;
     public IReadOnlyList<Enemy> Enemies => MutableEnemies;
@@ -88,16 +93,42 @@ public sealed class GameState
     public IReadOnlyList<Escalator> Escalators => MutableEscalators;
     public IReadOnlyList<ElevatorCar> Elevators => MutableElevators;
     public IReadOnlyList<RespawnPoint> RespawnPoints => MutableRespawnPoints;
+    public IReadOnlyList<WallDefinition> Walls => MutableWalls;
     public RespawnPoint? ActiveRespawnPoint { get; internal set; }
     public float PlayerX { get; internal set; } = 100f;
     public float FloorPosition { get; internal set; }
-    public ElevatorCar CurrentElevator => PlayerRoofElevator ?? ElevatorForFloor(FloorPosition);
+    public ElevatorCar CurrentElevator => PlayerRoofElevator ?? ElevatorForFloor(FloorPosition, PlayerX);
     public float ElevatorFloorPosition => CurrentElevator.FloorPosition;
     internal ElevatorCar? PlayerRoofElevator { get; set; }
-    internal ElevatorCar ElevatorForFloor(float floor)
+    internal ElevatorCar ElevatorForFloor(float floor, float x)
     {
         var index = Math.Clamp((int)MathF.Round(floor), 0, FloorCount - 1);
-        return MutableElevators.First(car => index >= car.BottomFloor && index <= car.TopFloor);
+        return MutableElevators.Where(car => index >= car.BottomFloor && index <= car.TopFloor)
+            .MinBy(car => Math.Abs(car.X - x))
+            ?? throw new InvalidOperationException("Every floor must be served by an elevator.");
+    }
+    internal bool WallSeparates(float floor, float fromX, float toX)
+    {
+        var index = (int)MathF.Round(floor);
+        return Math.Abs(floor - index) < 0.2f && MutableWalls.Any(wall => wall.Floor == index &&
+            Math.Min(fromX, toX) <= wall.X + GameRules.WallHalfWidth &&
+            Math.Max(fromX, toX) >= wall.X - GameRules.WallHalfWidth);
+    }
+
+    internal float LimitWallMovement(float floor, float fromX, float toX)
+    {
+        var index = (int)MathF.Round(floor);
+        if (Math.Abs(floor - index) >= 0.05f)
+            return toX;
+        var clearance = GameRules.WallHalfWidth + GameRules.CharacterWallRadius;
+        foreach (var wall in MutableWalls.Where(wall => wall.Floor == index))
+        {
+            if (fromX <= wall.X - clearance && toX > wall.X - clearance)
+                toX = wall.X - clearance;
+            else if (fromX >= wall.X + clearance && toX < wall.X + clearance)
+                toX = wall.X + clearance;
+        }
+        return toX;
     }
     public float JumpHeight { get; internal set; }
     public float Invulnerability { get; internal set; }
@@ -205,6 +236,7 @@ public sealed class Enemy(SpawnPoint spawnPoint, float left, float right, bool c
     public bool IsOnElevatorRoof { get; internal set; }
     internal ElevatorCar? RoofElevator { get; set; }
     internal ElevatorCar? FallingElevator { get; set; }
+    internal ElevatorCar? TargetElevator { get; set; }
     public bool IsFallingInElevatorShaft { get; internal set; }
     internal float ShaftFallVelocity { get; set; }
     internal List<BlindEffect> BlindEffects { get; } = new();

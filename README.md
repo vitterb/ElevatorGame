@@ -16,7 +16,7 @@ dotnet run
 - **Sign in**: enter your username and password. Press **F2** to create an account, **Tab** to change fields, and **Enter** to submit.
 - **Title screen**: use **Up / Down** or **W / S** and **Enter** to start a game, select a completed level, resume a paused mission, view credits, or exit. In level select, **Left / Right** also change the selection; **Escape** goes back.
 - **A / D** or **Left / Right**: move
-- **W / Up** and **S / Down**: call the elevator serving your floor from beside its shaft, or control it while aboard. Releasing the controls inside the car brings it to the nearest floor. At the end of a section, use the escalator to reach the next elevator.
+- **W / Up** and **S / Down**: call an elevator from beside its shaft, or control it while aboard. On floors with several elevators, use the buttons beside the one you want. Releasing the controls inside the car brings it to the nearest floor. At the end of a section, use the escalator to reach the next elevator.
 - **W / Up** at the bottom or **S / Down** at the top: ride an escalator to the next floor. The ride continues automatically to the other end.
 - **Left / Right Alt**: jump from a floor or a stationary elevator
 - **Space**: fire in the direction you last moved
@@ -66,7 +66,9 @@ Collect every gold file, avoid or defeat armed patrols, and reach the getaway ca
 
 The camera follows the hero vertically. The first building has 10 floors; each subsequent level adds five more, up to 100 floors. There are four files initially and one more for each additional ten floors, up to 13. After the car leaves, a level-complete screen awards one extra life. Press **Enter** to start the next level with your remaining lives. Losing all lives ends the run; restarting returns to level one with three lives.
 
-Each level generates a different arrangement of stairs, files, guards, lights, windows, and furniture. Some floors have a second stairway, stair landings on the same floor are spaced apart, and every adjacent pair of floors remains connected. Elevators occupy left, center, and right shafts in different sections, each serving up to 20 floors; take the connecting escalator to change sections. A level number always generates the same layout when replayed.
+Each level generates a different arrangement of stairs, files, guards, lights, windows, and furniture. Some floors have a second stairway, stair landings on the same floor are spaced apart, and every adjacent pair of floors remains connected. Elevators occupy left, center, and right shafts, each serving up to 20 floors. Later levels can have up to three elevators on the same floor; take the connecting escalator when changing sections. A level number always generates the same layout when replayed.
+
+Some levels from level four onward have one floor-to-ceiling wall blocking a direct route to a file. The wall also stops guards and shots. Stairs on both sides let you make a short detour via the floor below.
 
 Guards patrol the building, mostly use escalators, and only rarely use the elevator when an escalator is available. They fire red shots when the player is nearby, sometimes crouching before firing low. Jump over low shots; crouching will not avoid them. Low shots start at a 5% chance on level 1 and increase gradually to 45% on level 50, staying at 45% afterward. The first level starts with four guards, with more on later levels, including after the floor cap; guard entrances are limited to four per floor.
 
@@ -87,6 +89,6 @@ Some lights are chandeliers: shoot one to make it fall and defeat guards underne
 
 ## Gameplay checks
 
-Run `dotnet run --project Tests\ElevatorChecks.csproj` to check combat, movement, the elevator, escalators, and lights.
+Run `dotnet run --project Tests\ElevatorChecks.csproj` to check combat, movement, elevators, escalators, walls, lights, and generated-level reachability.
 
 To also check audio playback silently, run `dotnet run --project Tests\ElevatorChecks.csproj -- --audio-smoke` with an audio device available.

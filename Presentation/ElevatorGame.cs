@@ -511,6 +511,7 @@ public sealed class ElevatorGame : Game
         DrawRoofEntry();
         DrawElevator();
         DrawEscalators();
+        DrawWalls();
         DrawSpawnPoints();
         DrawDoors();
         DrawLights();
@@ -733,6 +734,7 @@ public sealed class ElevatorGame : Game
                                            Math.Abs(car.X - x) < 70f) ||
                 State.Doors.Any(door => door.Floor == floor && Math.Abs(door.X - x) < 55f) ||
                 State.SpawnPoints.Any(point => point.Floor == floor && Math.Abs(point.X - x) < 45f) ||
+                State.Walls.Any(wall => wall.Floor == floor && Math.Abs(wall.X - x) < 45f) ||
                 State.Escalators.Any(stair => (stair.LowerFloor == floor || stair.LowerFloor + 1 == floor) &&
                     x >= Math.Min(stair.LowerX, stair.UpperX) - 25f &&
                     x <= Math.Max(stair.LowerX, stair.UpperX) + 25f))
@@ -886,6 +888,7 @@ public sealed class ElevatorGame : Game
                 for (var offset = 0; offset < 36; offset += 7)
                     Fill(x - 9, y - 39 + offset, 18, 3, new Color(139, 112, 62));
             }
+
             else
             {
                 Glow(x, y - 48, 28, 20, new Color(239, 96, 71) * 0.6f);
@@ -900,6 +903,24 @@ public sealed class ElevatorGame : Game
                 var prompt = _previousController.IsConnected ? "Y / E SEAL" : "E SEAL";
                 Text(prompt, x - prompt.Length * 3, y - 62, 1, new Color(245, 206, 132));
             }
+        }
+    }
+
+    private void DrawWalls()
+    {
+        foreach (var wall in State.Walls)
+        {
+            var x = (int)wall.X;
+            var y = (int)FloorY(wall.Floor);
+            if (!IsVisible(y))
+                continue;
+            var width = (int)GameRules.WallHalfWidth;
+            var height = (int)GameRules.CeilingHeight;
+            Fill(x - width, y - height, width * 2, height, new Color(22, 30, 37));
+            Fill(x - width + 2, y - height + 2, width * 2 - 4, height - 4, new Color(83, 87, 79));
+            Fill(x - width + 5, y - height + 4, width * 2 - 10, height - 8, new Color(46, 55, 59));
+            Fill(x - width + 2, y - height + 12, width * 2 - 4, 2, new Color(189, 155, 87));
+            Fill(x - width + 2, y - 14, width * 2 - 4, 2, new Color(189, 155, 87));
         }
     }
 
@@ -1093,9 +1114,11 @@ public sealed class ElevatorGame : Game
                                     FloorY(door.Floor) + _cameraOffset - 58f < ScreenHeight))
             Text("INTEL IN VIEW", 690, 80, 1, new Color(255, 225, 120));
 
-        if (!State.IsOnEscalator && floor == State.CurrentElevator.BottomFloor && floor > 0)
+        if (!State.IsOnEscalator && floor > 0 &&
+            !State.Elevators.Any(car => car.BottomFloor < floor && car.TopFloor >= floor))
             Text("STAIRS DOWN TO NEXT LIFT", 24, 80, 1, new Color(238, 198, 129));
-        else if (!State.IsOnEscalator && floor == State.CurrentElevator.TopFloor && floor < State.FloorCount - 1)
+        else if (!State.IsOnEscalator && floor < State.FloorCount - 1 &&
+                 !State.Elevators.Any(car => car.BottomFloor <= floor && car.TopFloor > floor))
             Text("STAIRS UP TO NEXT LIFT", 24, 80, 1, new Color(238, 198, 129));
 
         if (!State.IsOnEscalator && !State.IsOnElevatorRoof && !State.IsFallingInElevatorShaft &&
@@ -1134,7 +1157,7 @@ public sealed class ElevatorGame : Game
         var shaftX = State.CurrentElevator.X;
         var shaftDistance = Math.Abs(State.PlayerX - shaftX);
         if (!State.IsOnElevatorRoof && !State.IsFallingInElevatorShaft &&
-            shaftDistance >= 25f && shaftDistance < 60f &&
+            shaftDistance >= 25f && shaftDistance < ElevatorCallRadius &&
             Math.Abs(State.FloorPosition - floor) < 0.001f)
             Text(_previousController.IsConnected ? "STICK / W/S CALL" : "W/S CALL",
                 (int)shaftX - 24, (int)FloorY(floor) - 65, 1, Color.White);

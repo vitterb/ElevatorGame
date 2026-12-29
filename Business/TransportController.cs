@@ -12,16 +12,20 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
         switch (enemy.Navigation)
         {
             case EnemyNavigation.Patrol:
+                var previousX = enemy.X;
                 if (enemy.X < enemy.Left)
                     MoveGuardTowards(enemy, enemy.Left, delta);
                 else if (enemy.X > enemy.Right)
                     MoveGuardTowards(enemy, enemy.Right, delta);
                 else
                 {
-                    enemy.X += enemy.Direction * enemy.Speed * delta;
-                    if (enemy.X < enemy.Left || enemy.X > enemy.Right)
+                    var attemptedX = enemy.X + enemy.Direction * enemy.Speed * delta;
+                    if (attemptedX < enemy.Left || attemptedX > enemy.Right)
                         enemy.Direction *= -1;
-                    enemy.X = Math.Clamp(enemy.X, enemy.Left, enemy.Right);
+                    attemptedX = Math.Clamp(attemptedX, enemy.Left, enemy.Right);
+                    enemy.X = state.LimitWallMovement(enemy.FloorPosition, enemy.X, attemptedX);
+                    if (enemy.X != attemptedX)
+                        enemy.Direction = Math.Sign(previousX - attemptedX);
                 }
                 if (enemy.CanUseElevator)
                 {
@@ -35,21 +39,32 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
                         enemy.DestinationFloor = enemy.Floor + enemy.FloorDirection;
                         var lowerFloor = Math.Min(enemy.Floor, enemy.DestinationFloor);
                         var escalator = state.Escalators
-                            .Where(item => item.LowerFloor == lowerFloor)
+                            .Where(item => item.LowerFloor == lowerFloor &&
+                                !state.WallSeparates(enemy.FloorPosition, enemy.X,
+                                    enemy.FloorDirection > 0 ? item.LowerX : item.UpperX))
                             .MinBy(item => Math.Abs(enemy.X - (enemy.FloorDirection > 0 ? item.LowerX : item.UpperX)));
                         if (escalator is not null &&
                             (enemy.EscalatorTripsSinceElevator < GameRules.EscalatorTripsPerElevatorTrip ||
-                             enemy.DestinationFloor < car.BottomFloor || enemy.DestinationFloor > car.TopFloor))
+                             enemy.DestinationFloor < car.BottomFloor || enemy.DestinationFloor > car.TopFloor ||
+                             state.WallSeparates(enemy.FloorPosition, enemy.X, car.X)))
                         {
                             enemy.EscalatorTripsSinceElevator++;
                             enemy.TargetEscalator = escalator;
                             enemy.Navigation = EnemyNavigation.SeekingEscalator;
                         }
-                        else
+                        else if (enemy.DestinationFloor >= car.BottomFloor &&
+                                 enemy.DestinationFloor <= car.TopFloor &&
+                                 !state.WallSeparates(enemy.FloorPosition, enemy.X, car.X))
                         {
                             enemy.EscalatorTripsSinceElevator = 0;
                             enemy.ExitDirection = enemy.X < car.X ? 1 : -1;
+                            enemy.TargetElevator = car;
                             enemy.Navigation = EnemyNavigation.SeekingElevator;
+                        }
+                        else
+                        {
+                            enemy.FloorDirection *= -1;
+                            enemy.PatrolRemaining = 2.5f;
                         }
                     }
                 }
@@ -115,6 +130,7 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
                     enemy.Navigation = EnemyNavigation.Patrol;
                     enemy.Direction = enemy.ExitDirection;
                     enemy.PatrolRemaining = 2.5f + enemy.Floor * 0.4f;
+                    enemy.TargetElevator = null;
                 }
                 break;
         }
@@ -134,6 +150,7 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
         _guard ??= state.Enemies
             .Where(enemy => !enemy.Defeated &&
                             enemy.Navigation == EnemyNavigation.WaitingForElevator &&
+                            ReferenceEquals(enemy.TargetElevator, car) &&
                             enemy.Floor >= car.BottomFloor && enemy.Floor <= car.TopFloor)
             .OrderBy(enemy => enemy.WaitingOrder)
             .FirstOrDefault();
@@ -142,7 +159,7 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
         var alignedWithPlayer = Math.Abs(car.FloorPosition - state.FloorPosition) < StopTolerance;
         var playerOnRoof = state.IsOnElevatorRoof && ReferenceEquals(state.PlayerRoofElevator, car);
         var playerOnCar = inShaft && alignedWithPlayer && !playerAirborne && !state.IsOnElevatorRoof;
-        var atCallButton = Math.Abs(state.PlayerX - car.X) < 60f &&
+        var atCallButton = Math.Abs(state.PlayerX - car.X) < GameRules.ElevatorCallRadius &&
                            Math.Abs(state.FloorPosition - MathF.Round(state.FloorPosition)) < StopTolerance &&
                            state.FloorPosition >= car.BottomFloor && state.FloorPosition <= car.TopFloor &&
                            !state.IsOnEscalator && !state.IsOnElevatorRoof && !playerAirborne;
@@ -235,14 +252,15 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
             _guard = null;
     }
 
-    private static void MoveGuardTowards(Enemy enemy, float target, float delta)
+    private void MoveGuardTowards(Enemy enemy, float target, float delta)
     {
         var distance = target - enemy.X;
         if (Math.Abs(distance) > StopTolerance)
         {
             enemy.Direction = Math.Sign(distance);
             enemy.Facing = Math.Sign(distance);
-            enemy.X = MoveTowards(enemy.X, target, enemy.Speed * delta);
+            enemy.X = state.LimitWallMovement(enemy.FloorPosition, enemy.X,
+                MoveTowards(enemy.X, target, enemy.Speed * delta));
         }
     }
 
