@@ -995,6 +995,39 @@ var blockedShot = new GameApi(CreateService(new FixedLevel(WallTestLevel(400f, g
 blockedShot.Update(new GameInput(0, false, false, true, false), 0.5f);
 Check(!blockedShot.State.Enemies[0].Defeated && blockedShot.State.Shots.Count == 0,
     "A wall should absorb a shot before it reaches a guard on the other side.");
+foreach (var ascending in new[] { true, false })
+foreach (var crouching in new[] { false, true })
+foreach (var (heightAboveWallFloor, blockedByWall) in new[]
+{
+    (GameRules.CeilingHeight - 1f, true), (GameRules.CeilingHeight + 1f, false),
+    (1f, true), (-1f, false)
+})
+{
+    var shotHeight = crouching ? GameRules.CrouchingShotHeight : GameRules.StandingShotHeight;
+    var targetFloor = 1f + (heightAboveWallFloor - shotHeight) / GameRules.FloorSpacing;
+    var startFloor = ascending ? 0 : 2;
+    var movingShotLevel = WallTestLevel(335f, Array.Empty<EnemyDefinition>()) with
+    {
+        PlayerStart = new PlayerStartDefinition(startFloor, 335f),
+        Elevators = new[] { new ElevatorDefinition(0, 2, startFloor, 335f) }
+    };
+    var movingShotGame = new GameApi(CreateService(new FixedLevel(movingShotLevel)));
+    movingShotGame.Update(new GameInput(0, ascending, !ascending, false, crouching),
+        Math.Abs(targetFloor - startFloor) / GameRules.ElevatorSpeed);
+    Check(Math.Abs(movingShotGame.State.FloorPosition - targetFloor) < 0.001f,
+        "The elevator should reach the intended firing height.");
+    movingShotGame.Update(new GameInput(0, ascending, !ascending, true, crouching), 0f);
+    var movingShot = movingShotGame.State.Shots.Single();
+    Check(movingShot.Floor == (int)Math.Round(targetFloor) &&
+          Math.Abs(movingShot.Height + (movingShot.Floor - 1) * GameRules.FloorSpacing -
+                   heightAboveWallFloor) < 0.001f,
+        "The shot should retain its actual height relative to the wall's floor.");
+    movingShotGame.Update(new GameInput(0, ascending, !ascending, false, crouching), 0.5f);
+    Check(blockedByWall
+            ? movingShotGame.State.Shots.Count == 0
+            : movingShotGame.State.Shots.Count == 1 && movingShotGame.State.Shots[0].X > 510f,
+        "Moving-elevator shots should be blocked within the wall's height and pass outside it in either direction and stance.");
+}
 var reverseShot = new GameApi(CreateService(new FixedLevel(WallTestLevel(600f,
     new[] { new EnemyDefinition(1, 400f, 400f, 400f, false) }))));
 reverseShot.Update(new GameInput(-1, false, false, false, false), 0f);

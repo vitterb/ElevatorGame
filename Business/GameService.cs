@@ -572,10 +572,13 @@ public sealed class GameService
             var previousX = shot.X;
             shot.X += shot.Direction * (shot.Owner == ShotOwner.Player ? 520f : 300f) * delta;
             var wall = _state.Walls
-                .Where(item => item.Floor == shot.Floor && shot.Height >= 0f &&
-                    shot.Height <= GameRules.CeilingHeight &&
-                    Math.Min(previousX, shot.X) <= item.X + GameRules.WallHalfWidth &&
-                    Math.Max(previousX, shot.X) >= item.X - GameRules.WallHalfWidth)
+                .Where(item =>
+                {
+                    var heightAboveWall = shot.Height + (shot.Floor - item.Floor) * GameRules.FloorSpacing;
+                    return heightAboveWall >= 0f && heightAboveWall <= GameRules.CeilingHeight &&
+                        Math.Min(previousX, shot.X) <= item.X + GameRules.WallHalfWidth &&
+                        Math.Max(previousX, shot.X) >= item.X - GameRules.WallHalfWidth;
+                })
                 .Select(item => (WallDefinition?)item)
                 .FirstOrDefault();
             if (wall is { } obstacle)
