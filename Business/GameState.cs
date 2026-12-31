@@ -21,9 +21,11 @@ public static class GameRules
     public const float EscalatorLandingSeparation = 100f;
     public const int RequiredIntel = 4;
     public const int IntelScore = 100;
-    public const int EnemyDefeatScore = 100;
     public const int SealedEntranceScore = 100;
     public const int LevelCompletionScore = 1000;
+    public const int TimeBonusPerSecond = 10;
+    public const int LifeEfficiencyBonus = 250;
+    public const int LevelTimeLimitPerFloorSeconds = 15;
     public const float StandingShotHeight = 30f;
     public const float CrouchingShotHeight = 13f;
     public const float CrouchingHeight = 24f;
@@ -53,6 +55,8 @@ public static class GameRules
 
     public static float RespawnDelayForLevel(int levelNumber) =>
         2f + (RespawnDelay - 2f) / (1f + (levelNumber - 1) / 25f);
+    public static float LevelTimeLimit(int floorCount) =>
+        checked(floorCount * LevelTimeLimitPerFloorSeconds);
     public static double LowShotProbability(int levelNumber) =>
         0.05 + 0.4 * (Math.Clamp(levelNumber, 1, 50) - 1) / 49.0;
     public static float FloorY(float floor) => GroundY - floor * FloorSpacing;
@@ -75,6 +79,12 @@ public enum LightKind
 {
     Lamp,
     Chandelier
+}
+
+public enum GameOverReason
+{
+    OutOfLives,
+    OutOfTime
 }
 
 public sealed class GameState
@@ -154,6 +164,8 @@ public sealed class GameState
     public int Intel { get; internal set; }
     public int RequiredIntel { get; internal set; } = GameRules.RequiredIntel;
     public int Score { get; internal set; }
+    public float LevelTimeRemaining { get; internal set; }
+    public GameOverReason? GameOverReason { get; internal set; }
     public int Lives { get; internal set; } = 3;
     public int LevelNumber { get; internal set; } = 1;
     public int FloorCount { get; internal set; } = GameRules.FloorCount;

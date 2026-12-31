@@ -125,6 +125,14 @@ Check(LevelCompleteScreen.Click(nextMouse, releasedMouse) == LevelCompleteAction
       LevelCompleteScreen.Click(oldMenuMouse, releasedMouse) == LevelCompleteAction.None &&
       LevelCompleteScreen.Click(nextMouse, nextMouse) == LevelCompleteAction.None,
     "Completion-screen clicks should use the visible controls and trigger only on a new press.");
+Check(GameOverScreen.Click(nextMouse, releasedMouse) == GameOverAction.TryAgain &&
+      GameOverScreen.Click(menuMouse, releasedMouse) == GameOverAction.TitleMenu &&
+      GameOverScreen.Click(oldMenuMouse, releasedMouse) == GameOverAction.None &&
+      GameOverScreen.Click(nextMouse, nextMouse) == GameOverAction.None,
+    "Game-over clicks should match the pictured buttons and trigger only on a new press.");
+Check(File.Exists(Path.Combine(AppContext.BaseDirectory, "Content", "Sprites", "shift-over.png")) &&
+      File.Exists(Path.Combine(AppContext.BaseDirectory, "Content", "Sprites", "times-up.png")),
+    "Both game-over screen images must be included in the output.");
 Check(LevelCompleteScreen.CaseHeading(1) == "CASE 01 CLOSED" &&
       LevelCompleteScreen.CaseHeading(100) == "CASE 100 CLOSED" &&
       LevelCompleteScreen.IntelCount(13, 13) == "13/13",
@@ -555,7 +563,7 @@ Check(CharacterAnimation.Player(game.State) is { Row: 4, Column: >= 2 and <= 3, 
 game.Update(new GameInput(0, false, false, true, true), 0.1f);
 Check(game.State.LastPlayerShotAt == 0f, "A rejected shot during cooldown should not restart the firing event.");
 Advance(game, 20, crouch: true);
-Check(game.State.Enemies.Single().Defeated && game.State.Score == GameRules.EnemyDefeatScore &&
+Check(game.State.Enemies.Single().Defeated && game.State.Score == 0 &&
       game.State.Enemies.Single().DefeatedAt is not null,
     "Crouched shots should defeat guards and record when they were defeated.");
 Check(CharacterAnimation.Guard(game.State.Enemies.Single(), game.State.AnimationTime)?.Row == 5 &&
@@ -566,7 +574,7 @@ Check(game.State.Lives == 3, "Player shots should not damage the player.");
 game = CreateGame();
 game.Update(new GameInput(0, false, false, true, false), 0.4f);
 Check(game.State.Enemies.Single().Defeated && game.State.EnemiesDefeatedThisUpdate == 1 &&
-      game.State.Score == GameRules.EnemyDefeatScore,
+      game.State.Score == 0,
     "A bullet hitting a guard should produce one grunt event.");
 Check(CharacterAnimation.Player(game.State) is { Row: 4, Column: >= 4 and <= 5, Pose: CharacterPose.Standing },
     "A standing shot should use the hero's standing firing frames.");
@@ -591,7 +599,7 @@ simultaneousHitsGame.Update(default, 0.28f);
 simultaneousHitsGame.Update(new GameInput(0, false, false, true, false), 0.3f);
 simultaneousHitsGame.Update(default, 0.7f);
 Check(simultaneousHitsGame.State.Enemies.All(enemy => enemy.Defeated) &&
-      simultaneousHitsGame.State.Score == 2 * GameRules.EnemyDefeatScore &&
+      simultaneousHitsGame.State.Score == 0 &&
       simultaneousHitsGame.State.EnemiesDefeatedThisUpdate == 2,
     "Simultaneous bullet hits should each produce a grunt event.");
 simultaneousHitsGame.Reset();
@@ -678,10 +686,10 @@ game.Update(new GameInput(1, false, false, false, false), 70f / 210f);
 Check(game.State.SpawnPoints.All(point => !point.Closed), "Approaching an entrance should not seal it automatically.");
 game.Update(new GameInput(0, false, false, false, false, Interact: true), 0f);
 Check(game.State.SpawnPoints[0].Closed && !game.State.SpawnPoints[1].Closed &&
-      game.State.Score == GameRules.EnemyDefeatScore + GameRules.SealedEntranceScore,
+      game.State.Score == GameRules.SealedEntranceScore,
     "Interaction should close only the nearby entrance.");
 game.Update(new GameInput(0, false, false, false, false, Interact: true), 0f);
-Check(game.State.Score == GameRules.EnemyDefeatScore + GameRules.SealedEntranceScore,
+Check(game.State.Score == GameRules.SealedEntranceScore,
     "An already sealed entrance should not award score again.");
 Advance(game, (int)((GameRules.RespawnDelay + 1f) * 60), crouch: true);
 Check(game.State.Enemies[0].Defeated && !game.State.Enemies[1].Defeated,
@@ -794,6 +802,92 @@ game.Update(new GameInput(-1, false, false, false, false), 0.2f);
 Check(game.State.PlayerX < GameRules.ElevatorX - 25f && game.State.FloorPosition == 1f,
     "The player should be able to leave after the car reaches a floor.");
 
+var autonomousLiftLevel = emptyLevel with
+{
+    FloorCount = 3,
+    TimeLimitSeconds = 120f,
+    Enemies = new[] { new EnemyDefinition(1, GameRules.ElevatorX, GameRules.ElevatorX, GameRules.ElevatorX, false) },
+    Elevators = new[] { new ElevatorDefinition(0, 2, 2) }
+};
+var autonomousLiftGame = new GameApi(CreateService(new FixedLevel(autonomousLiftLevel)));
+autonomousLiftGame.Update(default, 7f);
+Check(autonomousLiftGame.State.Elevators[0].FloorPosition < 2f &&
+      autonomousLiftGame.State.Enemies.Single().Defeated,
+    "An unattended lift should patrol after waiting and crush a guard standing beneath it.");
+
+var playerCallLevel = emptyLevel with
+{
+    FloorCount = 3,
+    TimeLimitSeconds = 120f,
+    Elevators = new[] { new ElevatorDefinition(0, 2, 2) }
+};
+var playerCallGame = new GameApi(CreateService(new FixedLevel(playerCallLevel)));
+playerCallGame.Update(new GameInput(1, false, false, false, false), 356f / 210f);
+playerCallGame.Update(default, 8f);
+Check(playerCallGame.State.ElevatorFloorPosition == 2f,
+    "A lift should pause its idle patrol while the player waits at its call button.");
+playerCallGame.Update(new GameInput(0, true, false, false, false), 2f / GameRules.ElevatorSpeed);
+Check(playerCallGame.State.ElevatorFloorPosition == 0f,
+    "A player's call should retain control of the lift after an idle pause.");
+
+var persistentCallGame = new GameApi(CreateService(new FixedLevel(playerCallLevel)));
+persistentCallGame.Update(new GameInput(1, false, false, false, false), 356f / 210f);
+persistentCallGame.Update(new GameInput(0, true, false, false, false), 0.1f);
+Check(persistentCallGame.State.ElevatorFloorPosition < 2f &&
+      persistentCallGame.State.ElevatorFloorPosition > 0f,
+    "A brief call should start the selected elevator towards the calling floor.");
+persistentCallGame.Update(new GameInput(-1, false, false, false, false), 1.5f);
+Check(persistentCallGame.State.PlayerX < GameRules.ElevatorX - GameRules.ElevatorCallRadius &&
+      persistentCallGame.State.ElevatorFloorPosition == 0f,
+    "A called elevator must reach the calling floor after the player walks away and releases the button.");
+persistentCallGame.Update(default, 1f);
+Check(persistentCallGame.State.ElevatorFloorPosition == 0f,
+    "A completed call should stop at its destination rather than continuing past it.");
+
+var queuedCallLevel = playerCallLevel with
+{
+    FloorCount = 10,
+    Elevators = new[] { new ElevatorDefinition(0, 9, 9) },
+    Escalators = new[] { new EscalatorDefinition(0, 400f, 400f) }
+};
+var queuedCallGame = new GameApi(CreateService(new FixedLevel(queuedCallLevel)));
+queuedCallGame.Update(new GameInput(1, false, false, false, false), 356f / 210f);
+queuedCallGame.Update(new GameInput(0, true, false, false, false), 0.1f);
+queuedCallGame.Update(new GameInput(-1, false, false, false, false), 56f / 210f);
+queuedCallGame.Update(new GameInput(0, true, false, false, false), 2f);
+queuedCallGame.Update(new GameInput(1, false, false, false, false), 56f / 210f);
+queuedCallGame.Update(new GameInput(0, true, false, false, false), 0.1f);
+Check(queuedCallGame.State.FloorPosition == 1f && queuedCallGame.State.ElevatorFloorPosition > 1f,
+    "The second call should be made from another floor before the first call is served.");
+queuedCallGame.Update(default, queuedCallGame.State.ElevatorFloorPosition / GameRules.ElevatorSpeed + 0.01f);
+Check(queuedCallGame.State.ElevatorFloorPosition == 0f,
+    "A later call must not replace an earlier outstanding call.");
+queuedCallGame.Update(default, 1f / GameRules.ElevatorSpeed + 0.01f);
+Check(queuedCallGame.State.ElevatorFloorPosition == 1f,
+    "The elevator must serve the second call after reaching the first floor.");
+
+var independentCallsLevel = playerCallLevel with
+{
+    FloorCount = 5,
+    Elevators = new[] { new ElevatorDefinition(0, 4, 4, 335f), new ElevatorDefinition(0, 4, 4, 645f) }
+};
+var independentCallsGame = new GameApi(CreateService(new FixedLevel(independentCallsLevel)));
+independentCallsGame.Update(new GameInput(1, false, false, false, false), 195f / 210f);
+independentCallsGame.Update(new GameInput(0, true, false, false, false), 0.1f);
+independentCallsGame.Update(new GameInput(1, false, false, false, false), 310f / 210f);
+independentCallsGame.Update(new GameInput(0, true, false, false, false), 0.1f);
+independentCallsGame.Update(new GameInput(1, false, false, false, false), 2.5f);
+Check(independentCallsGame.State.Elevators.All(car => car.FloorPosition == 0f),
+    "Calls to different elevators must remain independent after the player leaves both buttons.");
+
+var resetCallGame = new GameApi(CreateService(new FixedLevel(playerCallLevel)));
+resetCallGame.Update(new GameInput(1, false, false, false, false), 356f / 210f);
+resetCallGame.Update(new GameInput(0, true, false, false, false), 0.1f);
+resetCallGame.Reset();
+resetCallGame.Update(default, 1f);
+Check(resetCallGame.State.ElevatorFloorPosition == 2f,
+    "Resetting a level must discard outstanding elevator calls.");
+
 var escalatorLevel = new LevelDefinition(
     Array.Empty<DoorDefinition>(), Array.Empty<EnemyDefinition>(), Array.Empty<LightDefinition>(),
     new[] { new EscalatorDefinition(0, 140f, 260f) });
@@ -895,9 +989,9 @@ Check(!game.State.IsOnEscalator && !game.State.Enemies[0].IsOnEscalator &&
     "Reset should clear active player and guard escalator rides.");
 
 var actualLevel = new LevelRepository().Load();
-Check(Enumerable.Range(0, actualLevel.FloorCount - 1)
+Check(Enumerable.Range(1, actualLevel.FloorCount - 2)
         .All(floor => actualLevel.Escalators.Any(escalator => escalator.LowerFloor == floor)),
-    "The actual level should have an escalator connecting every pair of adjacent floors.");
+    "The actual level should have escalators between adjacent floors above parking.");
 var generatedLevels = new LevelRepository();
 var hasAlternativeRoute = false;
 var hasAscendingRight = false;
@@ -916,9 +1010,9 @@ for (var levelNumber = 1; levelNumber <= 25; levelNumber++)
           level.Enemies.SequenceEqual(repeated.Enemies) &&
           level.Lights.SequenceEqual(repeated.Lights),
         "Replaying a level should reproduce the same generated layout.");
-    Check(Enumerable.Range(0, level.FloorCount - 1)
+    Check(Enumerable.Range(1, level.FloorCount - 2)
             .All(floor => level.Escalators.Any(stair => stair.LowerFloor == floor)),
-        "Every generated building must connect all adjacent floors.");
+        "Every generated building must connect adjacent floors above parking with escalators.");
     for (var floor = 0; floor < level.FloorCount; floor++)
     {
         var servingElevators = level.Elevators
@@ -980,6 +1074,9 @@ LevelDefinition? detourLevel = null;
 for (var number = 1; number <= 350; number++)
 {
     var level = generatedLevels.Load(number);
+    Check(level.Escalators.All(stair => stair.LowerFloor > 0) &&
+          level.Elevators.Any(car => car.BottomFloor == 0 && car.TopFloor >= 1),
+        "Parking must be reachable by elevator but have no escalator to the floor above.");
     Check(level.Walls.Count <= 1 && (number >= 4 || level.Walls.Count == 0),
         "Walls should be occasional, at most one per level, and never appear before level four.");
     Check(AllLocationsReachable(level), "Every generated file and the exit must be reachable.");
@@ -1442,14 +1539,16 @@ Check(activatedRespawn is not null && respawnDeathGame.State.Lives == 2 &&
       respawnDeathGame.State.FloorPosition == activatedRespawn.Floor &&
       respawnDeathGame.State.PlayerX == activatedRespawn.RespawnX &&
       ReferenceEquals(respawnDeathGame.State.ActiveRespawnPoint, activatedRespawn) &&
-      respawnDeathGame.State.Intel == 1 && respawnDeathGame.State.Invulnerability > 0f &&
-      respawnDeathGame.SavedCheckpoint == new RunCheckpoint(1, 2, 100),
-    "Losing a life should respawn at the active point, keep mission progress, and save remaining lives.");
+      respawnDeathGame.State.Intel == 1 && respawnDeathGame.State.Score == 100 &&
+      respawnDeathGame.State.Invulnerability > 0f &&
+      respawnDeathGame.SavedCheckpoint == new RunCheckpoint(1, 2, 0),
+    "Losing a life should keep current-session progress but save the level-start score for resume.");
 var reloadedRespawnGame = new GameApi(new GameService(new FixedLevel(respawnDeathLevel), respawnProgress));
 reloadedRespawnGame.ContinueSavedRun();
 Check(reloadedRespawnGame.State.ActiveRespawnPoint is null && reloadedRespawnGame.State.Lives == 2 &&
-      reloadedRespawnGame.State.PlayerX == respawnDeathLevel.PlayerStart.X,
-    "Signing back in and continuing should restart the level at its original start with saved lives.");
+      reloadedRespawnGame.State.PlayerX == respawnDeathLevel.PlayerStart.X &&
+      reloadedRespawnGame.State.Score == 0,
+    "Continuing should restart the level with its original score baseline, preventing repeated pickup points.");
 Check(!generatedLevels.Load(1).Escalators.SequenceEqual(
         generatedLevels.Load(2).Escalators.Take(generatedLevels.Load(1).Escalators.Count)),
     "Different levels should not repeat the same stair layout.");
@@ -1802,7 +1901,8 @@ var rareLiftLevel = new LevelDefinition(
     Array.Empty<DoorDefinition>(), new[] { new EnemyDefinition(0, 350f, 350f, 350f) },
     Array.Empty<LightDefinition>(), new[] { new EscalatorDefinition(0, 380f, 400f) })
 {
-    FloorCount = 2
+    FloorCount = 2,
+    TimeLimitSeconds = 600f
 };
 game = new GameApi(CreateService(new FixedLevel(rareLiftLevel)));
 var escalatorTrips = 0;
@@ -2011,12 +2111,25 @@ for (var levelNumber = 1; levelNumber <= 3; levelNumber++)
             WalkTo(mission, door.X);
         if (floor == 0)
             break;
+        if (floor == 1)
+        {
+            var parkingElevator = state.Elevators.First(car => car.BottomFloor == 0 && car.TopFloor >= 1);
+            WalkTo(mission, parkingElevator.X - 40f);
+            mission.Update(new GameInput(0, false, true, false, false),
+                Math.Abs(parkingElevator.FloorPosition - 1f) / GameRules.ElevatorSpeed + 0.01f);
+            Check(Math.Abs(parkingElevator.FloorPosition - 1f) < 0.001f,
+                "The parking elevator must respond to a call from the first floor.");
+            WalkTo(mission, parkingElevator.X);
+            mission.Update(new GameInput(0, false, true, false, false), 1f / GameRules.ElevatorSpeed + 0.01f);
+            Check(state.FloorPosition == 0f, "The final descent to parking must be possible by elevator.");
+            continue;
+        }
         var escalator = state.Escalators.First(item => item.LowerFloor == floor - 1);
         WalkTo(mission, escalator.UpperX);
         mission.Update(new GameInput(0, false, true, false, false), 1f / 60f);
         Advance(mission, 121);
         Check(Math.Abs(state.FloorPosition - (floor - 1)) < 0.001f,
-            "Every adjacent pair of floors must be reachable by escalator.");
+            "Adjacent floors above parking must be reachable by escalator.");
     }
     Check(state.Intel == state.RequiredIntel, "All required files must be collectible on the descent.");
     Check(!state.GetawayStartedThisUpdate, "The getaway cue must not start before the hero reaches the car.");
@@ -2033,7 +2146,9 @@ for (var levelNumber = 1; levelNumber <= 3; levelNumber++)
           state.Lives == livesBeforeGetaway,
         "The getaway cue must not restart while gameplay is paused for the escape.");
     mission.Update(default, 0.2f);
-    expectedRunScore += state.RequiredIntel * GameRules.IntelScore + GameRules.LevelCompletionScore;
+    expectedRunScore += state.RequiredIntel * GameRules.IntelScore + GameRules.LevelCompletionScore +
+                        (int)MathF.Floor(state.LevelTimeRemaining) * GameRules.TimeBonusPerSecond +
+                        livesBeforeGetaway * GameRules.LifeEfficiencyBonus;
     Check(state.Won && !state.IsGetawayActive && state.Lives == livesBeforeGetaway + 1 &&
           state.Score == expectedRunScore,
         "Completing the getaway must award exactly one life.");
@@ -2139,12 +2254,13 @@ try
         "A stale instance losing a life should report a save conflict and pause.");
     staleInstance.RetryProgressSave();
     var conflictSaved = new FileProgressRepository(conflictProgressPath).LoadProgress();
-    Check(staleInstance.State.ProgressConflict && conflictSaved.Checkpoint == new RunCheckpoint(2, 4, 1400) &&
+    Check(staleInstance.State.ProgressConflict &&
+          conflictSaved.Checkpoint == new RunCheckpoint(2, 4, firstInstance.State.Score) &&
           conflictSaved.CompletedLevels.SequenceEqual(new[] { 1 }),
         "Retrying a stale save must not overwrite the newer checkpoint or completed level.");
     var reloadedInstance = new GameApi(new GameService(new FixedLevel(winningLevel),
         new FileProgressRepository(conflictProgressPath)));
-    Check(reloadedInstance.SavedCheckpoint == new RunCheckpoint(2, 4, 1400) &&
+    Check(reloadedInstance.SavedCheckpoint == new RunCheckpoint(2, 4, firstInstance.State.Score) &&
           reloadedInstance.CompletedLevels.SequenceEqual(new[] { 1 }) && !reloadedInstance.State.ProgressConflict,
         "Signing in again should load the newer progress.");
 
@@ -2183,10 +2299,28 @@ try
     var fileHighScores = new FileHighScoreRepository(highScoresPath);
     for (var index = 0; index < 12; index++)
         fileHighScores.RecordHighScore(new HighScoreEntry($"PLAYER{index:00}", index * 100, index + 1));
+    var idempotentEntry = new HighScoreEntry("PLAYER99", 1200, 15, Guid.NewGuid().ToString("N"));
+    fileHighScores.RecordHighScore(idempotentEntry);
+    fileHighScores.RecordHighScore(idempotentEntry);
     var loadedHighScores = new FileHighScoreRepository(highScoresPath).LoadHighScores();
-    Check(loadedHighScores.Count == 10 && loadedHighScores[0] == new HighScoreEntry("PLAYER11", 1100, 12) &&
-          loadedHighScores[^1] == new HighScoreEntry("PLAYER02", 200, 3),
-        "The shared high-score file should persist only the ten highest runs in score order.");
+    Check(loadedHighScores.Count == 10 && loadedHighScores[0] == idempotentEntry &&
+          loadedHighScores.Count(entry => entry.RunId == idempotentEntry.RunId) == 1 &&
+          loadedHighScores[^1] == new HighScoreEntry("PLAYER03", 300, 4),
+        "The shared high-score file should persist the ten highest runs and ignore duplicate submissions.");
+
+    var pendingSubmission = new HighScoreEntry("RETRY", 1234, 3, Guid.NewGuid().ToString("N"));
+    var gameOverProgress = new FileProgressRepository(progressPath);
+    gameOverProgress.LoadProgress();
+    gameOverProgress.SaveGameOver(pendingSubmission);
+    var interruptedSubmission = new FileProgressRepository(progressPath).LoadProgress();
+    Check(interruptedSubmission.Checkpoint is null &&
+          interruptedSubmission.PendingHighScore == pendingSubmission,
+        "Game-over progress should atomically preserve a pending score before clearing the run.");
+    var pendingProgress = new FileProgressRepository(progressPath);
+    pendingProgress.LoadProgress();
+    pendingProgress.ClearPendingHighScore(pendingSubmission.RunId);
+    Check(new FileProgressRepository(progressPath).LoadProgress().PendingHighScore is null,
+        "A completed leaderboard submission should clear its durable pending entry.");
 
     File.Delete(legacyProgressPath);
     var missingA = new FileProgressRepository(legacyProgressPath);
@@ -2260,6 +2394,115 @@ try { gated.NextLevel(); }
 catch (InvalidOperationException) { rejectedEarlyNext = true; }
 Check(rejectedEarlyNext, "The next level must not be available before completion.");
 
+var timeoutLevel = new LevelDefinition(
+    new[] { new DoorDefinition(0, 100f) },
+    Array.Empty<EnemyDefinition>(), Array.Empty<LightDefinition>(), Array.Empty<EscalatorDefinition>())
+{
+    FloorCount = 2,
+    RequiredIntel = 1
+};
+var deathPenaltyLevel = timeoutLevel with
+{
+    Doors = Array.Empty<DoorDefinition>(),
+    Enemies = new[] { new EnemyDefinition(0, 100f, 100f, 100f, false) },
+    TimeLimitSeconds = 300f
+};
+var scaledPenaltyGame = new GameApi(CreateService(new FixedLevel(deathPenaltyLevel with
+{
+    FloorCount = 10,
+    TimeLimitSeconds = null
+})));
+scaledPenaltyGame.Update(default, 0f);
+Check(scaledPenaltyGame.State.LevelTimeRemaining == 135f,
+    "The first death on a ten-floor level should deduct 15 seconds from its 150-second limit.");
+
+var deathPenaltyProgress = new MemoryProgressRepository();
+deathPenaltyProgress.SaveCheckpoint(new RunCheckpoint(1, 5));
+var deathPenaltyGame = new GameApi(new GameService(new FixedLevel(deathPenaltyLevel), deathPenaltyProgress));
+deathPenaltyGame.ContinueSavedRun();
+for (var death = 1; death <= 4; death++)
+{
+    var beforePenalty = deathPenaltyGame.State.LevelTimeRemaining;
+    deathPenaltyGame.Update(default, 0f);
+    Check(deathPenaltyGame.State.Lives == 5 - death && !deathPenaltyGame.State.Lost &&
+          Math.Abs(deathPenaltyGame.State.LevelTimeRemaining -
+                   (beforePenalty - 300f * Math.Min(death, 3) / 10f)) < 0.001f,
+        "Each death must deduct the escalating percentage of the level's starting time.");
+    if (death < 4)
+        deathPenaltyGame.Update(default, 1.6f);
+}
+deathPenaltyGame.ContinueSavedRun();
+deathPenaltyGame.Update(default, 0f);
+Check(deathPenaltyGame.State.Lost && deathPenaltyGame.State.LevelTimeRemaining == 270f,
+    "Continuing a saved level must reset the timer and restart penalties at 10%.");
+Check(deathPenaltyGame.State.GameOverReason == GameOverReason.OutOfLives,
+    "Losing the last life must show the out-of-lives screen.");
+
+var nearPenaltyGame = new GameApi(CreateService(
+    new FixedLevel(deathPenaltyLevel with { TimeLimitSeconds = 10f })));
+nearPenaltyGame.Update(default, 8.9f);
+Check(!nearPenaltyGame.State.Lost && nearPenaltyGame.State.Lives == 2 &&
+      Math.Abs(nearPenaltyGame.State.LevelTimeRemaining - 0.1f) < 0.001f,
+    "A penalty that leaves time on the clock should not end the run.");
+nearPenaltyGame.Update(default, 0.2f);
+Check(nearPenaltyGame.State.Lost && nearPenaltyGame.State.Lives == 2 &&
+      nearPenaltyGame.State.LevelTimeRemaining == 0f &&
+      nearPenaltyGame.State.GameOverReason == GameOverReason.OutOfTime,
+    "Running out of time must end the run even when lives remain.");
+
+var penaltyGameOverProgress = new MemoryProgressRepository();
+penaltyGameOverProgress.SaveCheckpoint(new RunCheckpoint(1, 3, 500));
+var penaltyGameOverBoard = new MemoryHighScoreRepository();
+var penaltyGameOver = new GameApi(new GameService(
+    new FixedLevel(deathPenaltyLevel with { TimeLimitSeconds = 10f }), penaltyGameOverProgress,
+    playerName: "PENALTY", highScoreRepository: penaltyGameOverBoard));
+penaltyGameOver.ContinueSavedRun();
+penaltyGameOverProgress.FailWrites = true;
+penaltyGameOver.Update(default, 9.5f);
+Check(penaltyGameOver.State.Lost && penaltyGameOver.State.Lives == 2 &&
+      penaltyGameOver.State.LevelTimeRemaining == 0f &&
+      penaltyGameOver.State.GameOverReason == GameOverReason.OutOfTime &&
+      penaltyGameOver.State.ProgressError is not null &&
+      penaltyGameOver.SavedCheckpoint is not null,
+    "A fatal time penalty must end the run but retain a failed game-over save for retry.");
+penaltyGameOverProgress.FailWrites = false;
+penaltyGameOver.RetryProgressSave();
+Check(penaltyGameOver.State.ProgressError is null && penaltyGameOver.SavedCheckpoint is null &&
+      penaltyGameOverBoard.LoadHighScores().Single().Score == 500,
+    "Retrying must save the final score and clear the run before leaving the game-over screen.");
+penaltyGameOver.Reset();
+Check(penaltyGameOver.State.GameOverReason is null && !penaltyGameOver.State.Lost,
+    "Starting a new run must clear its game-over reason.");
+
+var timeoutProgress = new MemoryProgressRepository();
+timeoutProgress.SaveCheckpoint(new RunCheckpoint(1, 2, 500));
+var timeoutBoard = new MemoryHighScoreRepository();
+var timeoutGame = new GameApi(new GameService(new FixedLevel(timeoutLevel), timeoutProgress,
+    playerName: "TIMEOUT", highScoreRepository: timeoutBoard));
+timeoutGame.ContinueSavedRun();
+timeoutGame.Update(default, 0f);
+Check(timeoutGame.State.Score == 600 && timeoutGame.State.Intel == 1,
+    "Picking up intel during a level should award its fixed score.");
+timeoutGame.Update(default, GameRules.LevelTimeLimit(2));
+Check(timeoutGame.State.Lost && timeoutGame.State.GameOverReason == GameOverReason.OutOfTime &&
+      timeoutGame.State.Lives == 2 && timeoutGame.State.Score == 600 &&
+      timeoutGame.State.Intel == 1 && timeoutGame.SavedCheckpoint is null &&
+      timeoutBoard.LoadHighScores().Single() is { PlayerName: "TIMEOUT", Score: 600 },
+    "Running out of time must end the run and retain its earned score.");
+timeoutGame.Update(new GameInput(1, true, false, true, false), 10f);
+Check(timeoutGame.State.Lost && timeoutGame.State.Score == 600 &&
+      timeoutGame.SavedCheckpoint is null && timeoutBoard.LoadHighScores().Count == 1,
+    "A timed-out game must stay over and not start a new run automatically.");
+var finalTimeoutProgress = new MemoryProgressRepository();
+finalTimeoutProgress.SaveCheckpoint(new RunCheckpoint(1, 1, 700));
+var finalTimeout = new GameApi(new GameService(new FixedLevel(timeoutLevel), finalTimeoutProgress));
+finalTimeout.ContinueSavedRun();
+finalTimeout.Update(default, GameRules.LevelTimeLimit(2));
+Check(finalTimeout.State.Lost && finalTimeout.State.GameOverReason == GameOverReason.OutOfTime &&
+      finalTimeout.State.Score == 700 &&
+      finalTimeoutProgress.LoadProgress().Checkpoint is null,
+    "Running out of time with the last life should show the time screen and clear its checkpoint.");
+
 var scoreBoard = new MemoryHighScoreRepository();
 var scoredLossLevel = new LevelDefinition(
     Enumerable.Range(0, 4).Select(_ => new DoorDefinition(0, 100f)).ToArray(),
@@ -2270,25 +2513,49 @@ var scoredLoss = new GameApi(new GameService(new FixedLevel(scoredLossLevel),
 scoredLoss.Update(default, 0f);
 for (var frame = 0; frame < 1000 && !scoredLoss.State.Lost; frame++)
     scoredLoss.Update(default, 1f / 60f);
-Check(scoredLoss.State.Lost && scoreBoard.LoadHighScores().Single() ==
-      new HighScoreEntry("SCORER", 400, 1),
+Check(scoredLoss.State.Lost && scoreBoard.LoadHighScores().Single() is
+      { PlayerName: "SCORER", Score: 400, LevelNumber: 1, RunId.Length: 32 },
     "A run should be submitted to the shared high-score board when all lives are lost.");
+scoredLoss.Update(new GameInput(1, true, false, true, false), 10f);
+Check(scoredLoss.State.Lost && scoredLoss.SavedCheckpoint is null &&
+      scoreBoard.LoadHighScores().Count == 1,
+    "A game lost by running out of lives must stay over until a new game is explicitly started.");
 scoredLoss.RefreshHighScores();
 Check(scoredLoss.HighScores.Single().PlayerName == "SCORER",
     "The current player should be able to refresh and view the shared high-score board.");
 var failingScoreBoard = new MemoryHighScoreRepository { FailWrites = true };
+var failedScoreProgress = new MemoryProgressRepository();
 var failedScoreSave = new GameApi(new GameService(new FixedLevel(scoredLossLevel),
-    new MemoryProgressRepository(), playerName: "RETRY", highScoreRepository: failingScoreBoard));
+    failedScoreProgress, playerName: "RETRY", highScoreRepository: failingScoreBoard));
 failedScoreSave.Update(default, 0f);
 for (var frame = 0; frame < 1000 && !failedScoreSave.State.Lost; frame++)
     failedScoreSave.Update(default, 1f / 60f);
-Check(failedScoreSave.State.ProgressError is not null && failingScoreBoard.WriteAttempts == 1,
-    "A failed high-score save should be reported and remain retryable.");
+Check(failedScoreSave.State.ProgressError is not null && failingScoreBoard.WriteAttempts == 1 &&
+      failedScoreProgress.LoadProgress() is { Checkpoint: null, PendingHighScore: not null },
+    "A failed high-score save should be reported and durably queued before clearing the run.");
 failingScoreBoard.FailWrites = false;
-failedScoreSave.RetryProgressSave();
-Check(failedScoreSave.State.ProgressError is null &&
-      failingScoreBoard.LoadHighScores().Single() == new HighScoreEntry("RETRY", 400, 1),
-    "Retrying a failed high-score save should submit the run exactly once.");
+var recoveredScore = new GameApi(new GameService(new FixedLevel(scoredLossLevel),
+    failedScoreProgress, playerName: "RETRY", highScoreRepository: failingScoreBoard));
+Check(recoveredScore.State.ProgressError is null &&
+      failingScoreBoard.LoadHighScores().Single() is { PlayerName: "RETRY", Score: 400, LevelNumber: 1 } &&
+      failedScoreProgress.LoadProgress().PendingHighScore is null,
+    "Signing in again should retry and clear a durable score submission exactly once.");
+var sameTickBoard = new MemoryHighScoreRepository();
+var sameTickProgress = new MemoryProgressRepository();
+sameTickProgress.SaveCheckpoint(new RunCheckpoint(1, 1));
+var sameTickLevel = new LevelDefinition(
+    Array.Empty<DoorDefinition>(),
+    new[] { new EnemyDefinition(0, 100f, 100f, 100f) },
+    Array.Empty<LightDefinition>(), Array.Empty<EscalatorDefinition>());
+var sameTickLoss = new GameApi(new GameService(new FixedLevel(sameTickLevel), sameTickProgress,
+    playerName: "LASTTICK", highScoreRepository: sameTickBoard));
+sameTickLoss.ContinueSavedRun();
+sameTickLoss.Update(new GameInput(0, false, false, false, false, Interact: true), 0f);
+Check(sameTickLoss.State.Lost && sameTickLoss.State.Score == GameRules.SealedEntranceScore &&
+      sameTickBoard.LoadHighScores().Single().Score == sameTickLoss.State.Score,
+    $"The final score submission should include all score earned in the game-over update " +
+    $"(lost={sameTickLoss.State.Lost}, score={sameTickLoss.State.Score}, " +
+    $"board={string.Join(",", sameTickBoard.LoadHighScores().Select(entry => entry.Score))}).");
 
 var injured = new GameApi(CreateService(new FixedLevel(new LevelDefinition(
     Enumerable.Range(0, 4).Select(_ => new DoorDefinition(0, 200f)).ToArray(),
@@ -2554,10 +2821,11 @@ sealed class MemoryProgressRepository : IProgressRepository
 {
     private readonly SortedSet<int> _completed = new();
     private RunCheckpoint? _checkpoint;
+    private HighScoreEntry? _pendingHighScore;
     public bool FailWrites { get; set; }
     public int WriteAttempts { get; private set; }
 
-    public SavedProgress LoadProgress() => new(_completed.ToArray(), _checkpoint);
+    public SavedProgress LoadProgress() => new(_completed.ToArray(), _checkpoint, _pendingHighScore);
 
     public void SaveCheckpoint(RunCheckpoint? checkpoint)
     {
@@ -2576,6 +2844,25 @@ sealed class MemoryProgressRepository : IProgressRepository
         if (nextCheckpoint is not null)
             _checkpoint = nextCheckpoint;
         return _completed.ToArray();
+    }
+
+    public void SaveGameOver(HighScoreEntry? pendingHighScore)
+    {
+        WriteAttempts++;
+        if (FailWrites)
+            throw new IOException("Progress storage is unavailable.");
+        _checkpoint = null;
+        _pendingHighScore = pendingHighScore;
+    }
+
+    public void ClearPendingHighScore(string runId)
+    {
+        WriteAttempts++;
+        if (FailWrites)
+            throw new IOException("Progress storage is unavailable.");
+        if (_pendingHighScore?.RunId != runId)
+            throw new ProgressConflictException();
+        _pendingHighScore = null;
     }
 }
 
@@ -2596,7 +2883,8 @@ sealed class MemoryHighScoreRepository : IHighScoreRepository
         WriteAttempts++;
         if (FailWrites)
             throw new IOException("High-score storage is unavailable.");
-        _scores.Add(entry);
+        if (entry.RunId.Length == 0 || _scores.All(score => score.RunId != entry.RunId))
+            _scores.Add(entry);
     }
 }
 

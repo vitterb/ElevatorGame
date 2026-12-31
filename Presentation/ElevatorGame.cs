@@ -42,6 +42,8 @@ public sealed class ElevatorGame : Game
     private Texture2D _creditsScreen = null!;
     private Texture2D _levelCompleteScreen = null!;
     private Texture2D _levelCompleteFont = null!;
+    private Texture2D _shiftOverScreen = null!;
+    private Texture2D _timesUpScreen = null!;
     private SoundEffect _titleMusic = null!;
     private SoundEffectInstance _titleMusicPlayer = null!;
     private SoundEffect _levelMusic = null!;
@@ -115,6 +117,8 @@ public sealed class ElevatorGame : Game
         _creditsScreen = LoadSpriteSheet("credits-screen.png", 1365, 768);
         _levelCompleteScreen = LoadSpriteSheet("level-complete.png", 1365, 768);
         _levelCompleteFont = LoadSpriteSheet("level-complete-font.png", 608, 40);
+        _shiftOverScreen = LoadSpriteSheet("shift-over.png", 1365, 768);
+        _timesUpScreen = LoadSpriteSheet("times-up.png", 1365, 768);
         for (var index = 0; index < _propSheets.Length; index++)
             _propSheets[index] = LoadSpriteSheet($"props-sheet-{index + 1}.png", 1152, 768);
         _titleMusic = SoundEffect.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "Audio",
@@ -162,6 +166,8 @@ public sealed class ElevatorGame : Game
         _creditsScreen?.Dispose();
         _levelCompleteScreen?.Dispose();
         _levelCompleteFont?.Dispose();
+        _shiftOverScreen?.Dispose();
+        _timesUpScreen?.Dispose();
         foreach (var sheet in _propSheets)
             sheet?.Dispose();
         _titleMusicPlayer?.Dispose();
@@ -234,6 +240,9 @@ public sealed class ElevatorGame : Game
         var completionClick = State.Won
             ? LevelCompleteScreen.Click(mouse, previousMouse)
             : LevelCompleteAction.None;
+        var gameOverClick = State.Lost
+            ? GameOverScreen.Click(mouse, previousMouse)
+            : GameOverAction.None;
         var titleButtonPressed = State.Won
             ? completionClick == LevelCompleteAction.TitleMenu
             : mouse.LeftButton == ButtonState.Pressed &&
@@ -250,6 +259,27 @@ public sealed class ElevatorGame : Game
             }
             else if (!State.ProgressConflict && (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm))
                 _api.RetryProgressSave();
+            UpdateMusic();
+            _previousKeyboard = keyboard;
+            base.Update(gameTime);
+            return;
+        }
+        else if (State.Lost)
+        {
+            if (Pressed(keyboard, Keys.M) || controllerMenu.Pause || gameOverClick == GameOverAction.TitleMenu)
+            {
+                _missionStarted = false;
+                _titleMenu.Show(false, _api.SavedCheckpoint is not null);
+                _api.RefreshHighScores();
+                _titleMenu.ShowHighScores();
+                _showTitle = true;
+            }
+            else if (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm ||
+                     gameOverClick == GameOverAction.TryAgain)
+            {
+                _api.Reset();
+                _missionStarted = true;
+            }
             UpdateMusic();
             _previousKeyboard = keyboard;
             base.Update(gameTime);
@@ -275,12 +305,6 @@ public sealed class ElevatorGame : Game
             _api.NextLevel();
             previousController = controller;
         }
-        else if (State.Lost && (Pressed(keyboard, Keys.Enter) || controllerMenu.Confirm))
-        {
-            _api.Reset();
-            previousController = controller;
-        }
-
         _api.Update(GameplayControls.Read(keyboard, _previousKeyboard, controller, previousController),
             (float)gameTime.ElapsedGameTime.TotalSeconds);
         UpdateMusic();
@@ -395,6 +419,14 @@ public sealed class ElevatorGame : Game
             }
             return;
         }
+        if (State.ProgressError is not null)
+        {
+            if (State.ProgressConflict && (Pressed(keyboard, Keys.M) || controller.Pause))
+                StartSelectedMission(new TitleSelection(TitleAction.LogOut));
+            else if (!State.ProgressConflict && (Pressed(keyboard, Keys.Enter) || controller.Confirm))
+                _api.RetryProgressSave();
+            return;
+        }
         if (Pressed(keyboard, Keys.Escape) || controller.Back)
         {
             if (!_titleMenu.Back())
@@ -502,6 +534,19 @@ public sealed class ElevatorGame : Game
             base.Draw(gameTime);
             return;
         }
+        if (State.Lost)
+        {
+            _spriteBatch.Begin(samplerState: SamplerState.LinearClamp);
+            var screen = State.GameOverReason == GameOverReason.OutOfTime ? _timesUpScreen : _shiftOverScreen;
+            _spriteBatch.Draw(screen, new Rectangle(0, 0, ScreenWidth, ScreenHeight), Color.White);
+            if (State.ProgressError is not null)
+                DrawOverlay(State.ProgressConflict ? "SAVE CONFLICT" : "SAVE FAILED",
+                    State.ProgressConflict ? "M / START DISCARD AND SIGN IN  -  ESC QUIT" :
+                        "ENTER / A RETRY  -  ESC TO QUIT");
+            _spriteBatch.End();
+            base.Draw(gameTime);
+            return;
+        }
         _spriteBatch.Begin(samplerState: SamplerState.LinearClamp);
         DrawSkyline();
         _spriteBatch.End();
@@ -544,9 +589,6 @@ public sealed class ElevatorGame : Game
             else
                 DrawOverlay("SAVE FAILED", "ENTER / A RETRY  -  ESC TO QUIT");
         }
-        else if (State.Lost)
-            DrawOverlay("SHIFT OVER", "ENTER / A TO TRY AGAIN");
-
         if (State.ProgressError is null)
             DrawTitleButton();
 
@@ -581,6 +623,9 @@ public sealed class ElevatorGame : Game
         }
         Fill(690, 500, 250, 27, new Color(5, 12, 24, 215));
         Text($"PLAYER {_login.Username}", 700, 510, 1, new Color(174, 193, 195));
+        if (State.ProgressError is not null)
+            Text(State.ProgressConflict ? "SCORE SAVE CONFLICT - M SIGN IN" : "SCORE SAVE FAILED - ENTER RETRY",
+                25, 238, 1, new Color(240, 121, 105));
         Fill(25, 265, 325, 210, new Color(5, 12, 24, 215));
         if (_pendingStart is not null)
         {
@@ -640,7 +685,10 @@ public sealed class ElevatorGame : Game
     {
         Fill(145, 85, 670, 400, new Color(5, 12, 24, 235));
         Text("HIGH SCORES", 355, 108, 3, new Color(238, 198, 129));
-        Text("RANK PLAYER              SCORE     LEVEL", 190, 145, 1, new Color(112, 225, 222));
+        Text("RANK", 190, 145, 1, new Color(112, 225, 222));
+        Text("PLAYER", 226, 145, 1, new Color(112, 225, 222));
+        Text("SCORE", 520, 145, 1, new Color(112, 225, 222));
+        Text("LEVEL", 740, 145, 1, new Color(112, 225, 222));
         if (State.HighScoreError is not null)
             Text("HIGH SCORES UNAVAILABLE", 300, 225, 2, new Color(240, 121, 105));
         else if (State.HighScores.Count == 0)
@@ -651,7 +699,13 @@ public sealed class ElevatorGame : Game
             {
                 var entry = State.HighScores[index];
                 var y = 172 + index * 27;
-                Text($"{index + 1,2}. {entry.PlayerName}", 190, y, 1, Color.White);
+                if (string.Equals(entry.PlayerName, _login.Username, StringComparison.OrdinalIgnoreCase))
+                {
+                    Fill(177, y - 5, 610, 21, new Color(24, 91, 99, 240));
+                    Text(">", 179, y, 1, new Color(112, 225, 222));
+                }
+                Text($"{index + 1,2}.", 190, y, 1, Color.White);
+                Text(entry.PlayerName, 226, y, 1, Color.White);
                 Text(entry.Score.ToString(), 520, y, 1, new Color(255, 213, 135));
                 Text(entry.LevelNumber.ToString(), 740, y, 1, new Color(255, 213, 135));
             }
@@ -1135,10 +1189,12 @@ public sealed class ElevatorGame : Game
     {
         Fill(0, 0, ScreenWidth, 45, new Color(9, 16, 30, 235));
         Text("ELEVATOR: NIGHT SHIFT", 22, 13, 2, new Color(112, 225, 222));
-        Text($"LEVEL {State.LevelNumber}", 360, 14, 2, new Color(112, 225, 222));
-        Text($"INTEL {State.Intel}/{State.RequiredIntel}", 540, 14, 2, new Color(238, 198, 129));
-        Text($"SCORE {State.Score}", 700, 14, 2, new Color(255, 213, 135));
-        Text($"LIVES {State.Lives}", 850, 14, 2, new Color(240, 121, 105));
+        Text($"LEVEL {State.LevelNumber}", 285, 17, 1, new Color(112, 225, 222));
+        Text($"TIME {Math.Ceiling(State.LevelTimeRemaining):0}S", 375, 17, 1,
+            State.LevelTimeRemaining <= 30f ? new Color(240, 121, 105) : new Color(255, 213, 135));
+        Text($"INTEL {State.Intel}/{State.RequiredIntel}", 470, 17, 1, new Color(238, 198, 129));
+        Text($"SCORE {State.Score}", 585, 17, 1, new Color(255, 213, 135));
+        Text($"LIVES {State.Lives}", 690, 17, 1, new Color(240, 121, 105));
 
         var floor = (int)Math.Round(State.FloorPosition);
         Text($"FLOOR {floor + 1}/{State.FloorCount}", 24, 62, 1, new Color(115, 196, 209));
@@ -1231,6 +1287,8 @@ public sealed class ElevatorGame : Game
         _spriteBatch.Draw(_levelCompleteScreen, new Rectangle(0, 0, ScreenWidth, ScreenHeight), Color.White);
         DrawLevelCompleteText(LevelCompleteScreen.CaseHeading(State.LevelNumber), 330, 289, 390, false);
         DrawLevelCompleteText(LevelCompleteScreen.IntelCount(State.Intel, State.RequiredIntel), 560, 366, 100, true);
+        var scoreText = $"SCORE {State.Score}";
+        Text(scoreText, 232 - scoreText.Length * 9, 232, 3, new Color(255, 213, 135));
         if (_previousController.IsConnected)
             Text("A NEXT   START MENU", 165, 467, 1, new Color(238, 198, 129));
         if (!LevelCompleteScreen.CanContinue(_getawayVictoryPlayer.State))

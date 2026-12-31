@@ -75,6 +75,8 @@ public sealed class LevelRepository : ILevelRepository
                 landings.Add(choice.Lower);
             }
         }
+        // Keep the original random sequence and upper-floor escalator layouts for existing level seeds.
+        escalators.RemoveAll(escalator => escalator.LowerFloor == 0);
 
         var wallCandidates = new List<(WallDefinition Wall, float[] DoorPositions)>();
         if (levelNumber >= 4 && levelNumber % 4 == 0)

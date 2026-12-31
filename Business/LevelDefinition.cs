@@ -17,6 +17,7 @@ public sealed record LevelDefinition(
 {
     public PlayerStartDefinition PlayerStart { get; init; } = new(0, 100f);
     public int FloorCount { get; init; } = GameRules.FloorCount;
+    public float? TimeLimitSeconds { get; init; }
     public int RequiredIntel { get; init; } = GameRules.RequiredIntel;
     public IReadOnlyList<ElevatorDefinition> Elevators { get; init; } = Array.Empty<ElevatorDefinition>();
     public IReadOnlyList<WallDefinition> Walls { get; init; } = Array.Empty<WallDefinition>();

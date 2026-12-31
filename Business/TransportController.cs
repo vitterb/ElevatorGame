@@ -4,8 +4,16 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
 {
     private const float ShaftHalfWidth = 25f;
     private const float StopTolerance = 0.001f;
+    private const float IdleStartDelay = 6f;
+    private const float IdleStopDuration = 4f;
+    private const float IdleSpeed = 1f;
     private Enemy? _guard;
     private long _nextWaitingOrder;
+    private float _idlePauseRemaining = IdleStartDelay;
+    private int _idleDirection = car.StartFloor > car.BottomFloor ? -1 : 1;
+    private int? _idleDestination;
+    // Calls remain queued until served, even if the player leaves the calling floor.
+    private readonly Queue<int> _playerCalls = new();
 
     public void MoveGuard(Enemy enemy, float delta)
     {
@@ -157,6 +165,8 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
 
         var inShaft = Math.Abs(state.PlayerX - car.X) < ShaftHalfWidth;
         var alignedWithPlayer = Math.Abs(car.FloorPosition - state.FloorPosition) < StopTolerance;
+        var playerAtCarFloor = Math.Abs(state.FloorPosition - MathF.Round(state.FloorPosition)) < StopTolerance &&
+                               Math.Abs(car.FloorPosition - state.FloorPosition) < StopTolerance;
         var playerOnRoof = state.IsOnElevatorRoof && ReferenceEquals(state.PlayerRoofElevator, car);
         var playerOnCar = inShaft && alignedWithPlayer && !playerAirborne && !state.IsOnElevatorRoof;
         var atCallButton = Math.Abs(state.PlayerX - car.X) < GameRules.ElevatorCallRadius &&
@@ -167,13 +177,23 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
         var previousFloor = car.FloorPosition;
         var guardWasExiting = _guard?.Navigation == EnemyNavigation.Exiting;
 
+        if (atCallButton && direction != 0 && !playerOnCar && !playerOnRoof)
+        {
+            var calledFloor = (int)MathF.Round(state.FloorPosition);
+            if (Math.Abs(car.FloorPosition - calledFloor) >= StopTolerance &&
+                !_playerCalls.Contains(calledFloor))
+                _playerCalls.Enqueue(calledFloor);
+        }
+
         if (inShaft && alignedWithPlayer && playerAirborne)
         {
+            PauseIdleMovement();
             return;
         }
 
         if (playerOnCar || playerOnRoof)
         {
+            PauseIdleMovement();
             if (direction == 0 && _guard?.Navigation == EnemyNavigation.WaitingForElevator &&
                 Math.Abs(previousFloor - _guard.FloorPosition) < StopTolerance)
                 _guard.Navigation = EnemyNavigation.Boarding;
@@ -182,12 +202,16 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
                     MoveTowards(previousFloor, MathF.Round(previousFloor), GameRules.ElevatorSpeed * delta)
                 : Math.Clamp(previousFloor + direction * GameRules.ElevatorSpeed * delta, car.BottomFloor, car.TopFloor);
         }
-        else if (atCallButton && direction != 0)
+        else if (_playerCalls.TryPeek(out var calledFloor))
         {
-            car.FloorPosition = MoveTowards(previousFloor, state.FloorPosition, GameRules.ElevatorSpeed * delta);
+            PauseIdleMovement();
+            car.FloorPosition = MoveTowards(previousFloor, calledFloor, GameRules.ElevatorSpeed * delta);
+            if (Math.Abs(car.FloorPosition - calledFloor) < StopTolerance)
+                _playerCalls.Dequeue();
         }
         else if (_guard is not null)
         {
+            PauseIdleMovement();
             if (_guard.Navigation == EnemyNavigation.WaitingForElevator)
             {
                 car.FloorPosition = MoveTowards(
@@ -206,6 +230,7 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
         else if (state.Enemies.Any(enemy => !enemy.Defeated && enemy.IsOnElevatorRoof &&
                                             ReferenceEquals(enemy.RoofElevator, car)))
         {
+            PauseIdleMovement();
             var roofOffset = GameRules.ElevatorRoofHeight / GameRules.FloorSpacing;
             var nextFloor = Math.Clamp(MathF.Ceiling(previousFloor + roofOffset - StopTolerance),
                 car.BottomFloor, car.TopFloor);
@@ -213,6 +238,10 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
                 Math.Clamp(nextFloor - roofOffset, car.BottomFloor, car.TopFloor),
                 GameRules.ElevatorSpeed * delta);
         }
+        else if (atCallButton || inShaft && playerAirborne || playerAtCarFloor)
+            PauseIdleMovement();
+        else
+            UpdateIdleMovement(previousFloor, delta);
 
         if (_guard is not null && _guard.Navigation == EnemyNavigation.Boarding &&
             Math.Abs(car.FloorPosition - _guard.FloorPosition) >= StopTolerance)
@@ -244,6 +273,10 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
     {
         _guard = null;
         _nextWaitingOrder = 0;
+        _idlePauseRemaining = IdleStartDelay;
+        _idleDirection = car.StartFloor > car.BottomFloor ? -1 : 1;
+        _idleDestination = null;
+        _playerCalls.Clear();
     }
 
     public void Release(Enemy enemy)
@@ -262,6 +295,47 @@ internal sealed class TransportController(GameState state, ElevatorCar car)
             enemy.X = state.LimitWallMovement(enemy.FloorPosition, enemy.X,
                 MoveTowards(enemy.X, target, enemy.Speed * delta));
         }
+    }
+
+    private void UpdateIdleMovement(float previousFloor, float delta)
+    {
+        if (car.BottomFloor == car.TopFloor ||
+            state.FloorPosition < car.BottomFloor || state.FloorPosition > car.TopFloor)
+            return;
+
+        if (_idleDestination is not int destination)
+        {
+            _idlePauseRemaining -= delta;
+            if (_idlePauseRemaining > 0f)
+                return;
+
+            var currentFloor = (int)MathF.Round(previousFloor);
+            var nextFloor = currentFloor + _idleDirection;
+            if (nextFloor < car.BottomFloor || nextFloor > car.TopFloor)
+            {
+                _idleDirection *= -1;
+                nextFloor = currentFloor + _idleDirection;
+            }
+            if (nextFloor < car.BottomFloor || nextFloor > car.TopFloor)
+                return;
+
+            destination = nextFloor;
+            _idleDestination = destination;
+        }
+
+        car.FloorPosition = MoveTowards(previousFloor, destination, IdleSpeed * delta);
+        if (Math.Abs(car.FloorPosition - destination) < StopTolerance)
+        {
+            car.FloorPosition = destination;
+            _idleDestination = null;
+            _idlePauseRemaining = IdleStopDuration;
+        }
+    }
+
+    private void PauseIdleMovement()
+    {
+        _idleDestination = null;
+        _idlePauseRemaining = IdleStopDuration;
     }
 
     private static float MoveTowards(float current, float target, float maxDistance) =>

@@ -14,7 +14,8 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
         lock (_sync)
         {
             _observed = ReadProgress();
-            return new SavedProgress(_observed.Progress.CompletedLevels.ToArray(), _observed.Progress.Checkpoint);
+            return new SavedProgress(_observed.Progress.CompletedLevels.ToArray(), _observed.Progress.Checkpoint,
+                _observed.Progress.PendingHighScore);
         }
     }
 
@@ -37,7 +38,8 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
                     progress.Revision < 0 ||
                     (progress.Checkpoint is not null &&
                      (progress.Checkpoint.LevelNumber < 1 || progress.Checkpoint.Lives < 1 ||
-                      progress.Checkpoint.Score < 0)))
+                      progress.Checkpoint.Score < 0)) ||
+                    (progress.PendingHighScore is not null && !IsValidPendingHighScore(progress.PendingHighScore)))
                     throw new InvalidDataException($"Invalid level progress in '{_path}'.");
                 return new ProgressSnapshot(
                     progress with { CompletedLevels = progress.CompletedLevels.Distinct().Order().ToArray() }, true);
@@ -85,8 +87,50 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
             EnsureCurrent(current);
             var progress = current.Progress;
             var levels = progress.CompletedLevels.Append(levelNumber).Distinct().Order().ToArray();
-            Save(new ProgressFile(levels, nextCheckpoint ?? progress.Checkpoint, NextRevision(progress)));
+            Save(new ProgressFile(levels, nextCheckpoint ?? progress.Checkpoint, NextRevision(progress),
+                progress.PendingHighScore));
             return levels.ToArray();
+        }
+    }
+
+    public void SaveGameOver(HighScoreEntry? pendingHighScore)
+    {
+        if (pendingHighScore is not null && !IsValidPendingHighScore(pendingHighScore))
+            throw new ArgumentOutOfRangeException(nameof(pendingHighScore));
+        lock (_sync)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            using var progressLock = new FileStream(_path + ".lock", FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
+            var current = ReadProgress();
+            EnsureCurrent(current);
+            Save(current.Progress with
+            {
+                Checkpoint = null,
+                PendingHighScore = pendingHighScore,
+                Revision = NextRevision(current.Progress)
+            });
+        }
+    }
+
+    public void ClearPendingHighScore(string runId)
+    {
+        if (!Guid.TryParseExact(runId, "N", out _))
+            throw new ArgumentException("A valid high-score run ID is required.", nameof(runId));
+        lock (_sync)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            using var progressLock = new FileStream(_path + ".lock", FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
+            var current = ReadProgress();
+            EnsureCurrent(current);
+            if (current.Progress.PendingHighScore?.RunId != runId)
+                throw new ProgressConflictException();
+            Save(current.Progress with
+            {
+                PendingHighScore = null,
+                Revision = NextRevision(current.Progress)
+            });
         }
     }
 
@@ -96,6 +140,7 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
             (_observed.Exists != current.Exists ||
              _observed.Progress.Revision != current.Progress.Revision ||
              _observed.Progress.Checkpoint != current.Progress.Checkpoint ||
+             _observed.Progress.PendingHighScore != current.Progress.PendingHighScore ||
              !_observed.Progress.CompletedLevels.SequenceEqual(current.Progress.CompletedLevels)))
             throw new ProgressConflictException();
     }
@@ -139,6 +184,12 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
             throw new ArgumentOutOfRangeException(nameof(checkpoint));
     }
 
-    private sealed record ProgressFile(int[] CompletedLevels, RunCheckpoint? Checkpoint, long Revision = 0);
+    private static bool IsValidPendingHighScore(HighScoreEntry entry) =>
+        !string.IsNullOrEmpty(entry.PlayerName) && entry.PlayerName.Length is >= 3 and <= 16 &&
+        entry.PlayerName.All(char.IsAsciiLetterOrDigit) && entry.Score >= 0 && entry.LevelNumber >= 1 &&
+        Guid.TryParseExact(entry.RunId, "N", out _);
+
+    private sealed record ProgressFile(int[] CompletedLevels, RunCheckpoint? Checkpoint, long Revision = 0,
+        HighScoreEntry? PendingHighScore = null);
     private sealed record ProgressSnapshot(ProgressFile Progress, bool Exists);
 }

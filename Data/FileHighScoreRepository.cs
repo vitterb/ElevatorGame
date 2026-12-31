@@ -23,7 +23,10 @@ public sealed class FileHighScoreRepository(string path) : IHighScoreRepository
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             using var scoreLock = new FileStream(_path + ".lock", FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
-            var scores = ReadHighScores()
+            var existing = ReadHighScores();
+            if (existing.Any(score => !string.IsNullOrEmpty(entry.RunId) && score.RunId == entry.RunId))
+                return;
+            var scores = existing
                 .Append(entry)
                 .OrderByDescending(score => score.Score)
                 .ThenByDescending(score => score.LevelNumber)
@@ -92,7 +95,8 @@ public sealed class FileHighScoreRepository(string path) : IHighScoreRepository
             throw new ArgumentNullException(nameof(entry));
         if (string.IsNullOrEmpty(entry.PlayerName) || entry.PlayerName.Length is < 3 or > 16 ||
             entry.PlayerName.Any(character => !char.IsAsciiLetterOrDigit(character)) ||
-            entry.Score < 0 || entry.LevelNumber < 1)
+            entry.Score < 0 || entry.LevelNumber < 1 ||
+            (!string.IsNullOrEmpty(entry.RunId) && !Guid.TryParseExact(entry.RunId, "N", out _)))
             throw new InvalidDataException("Invalid high score entry.");
     }
 }
