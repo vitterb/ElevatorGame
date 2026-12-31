@@ -24,9 +24,10 @@ public static class GameplayControls
             keyboard.IsKeyDown(Keys.Up) || keyboard.IsKeyDown(Keys.W) || ControllerControls.Up(controller),
             keyboard.IsKeyDown(Keys.Down) || keyboard.IsKeyDown(Keys.S) || ControllerControls.Down(controller),
             Pressed(Keys.Space) || ControllerControls.Pressed(controller, previousController, Buttons.X),
-            keyboard.IsKeyDown(Keys.C) || crouchControl || controller.IsButtonDown(Buttons.B),
+            // A crouches and B jumps in gameplay; menus keep A-confirm and B-back.
+            keyboard.IsKeyDown(Keys.C) || crouchControl || controller.IsButtonDown(Buttons.A),
             Pressed(Keys.LeftAlt) || Pressed(Keys.RightAlt) ||
-                ControllerControls.Pressed(controller, previousController, Buttons.A),
+                ControllerControls.Pressed(controller, previousController, Buttons.B),
             Pressed(Keys.E) || ControllerControls.Pressed(controller, previousController, Buttons.Y),
             Pressed(Keys.F) || ControllerControls.Pressed(controller, previousController, Buttons.RightShoulder));
     }

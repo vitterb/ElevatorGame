@@ -32,9 +32,9 @@ dotnet run
 Connect a controller as player one. Keyboard controls remain available; account sign-in and registration still require the keyboard.
 
 - **Left stick / D-pad**: move, call or control elevators, ride escalators, and navigate menus
-- **A**: jump; confirm in menus, continue credits, restart, or start the next level
+- **A**: hold to crouch during gameplay; confirm in menus, continue credits, restart, or start the next level
+- **B**: jump during gameplay; cancel or go back in menus
 - **X**: fire
-- **B**: hold to crouch; cancel or go back in menus
 - **Y**: seal a nearby guard entrance
 - **Right bumper**: activate a nearby checkpoint
 - **Menu / Start**: pause and open the title menu

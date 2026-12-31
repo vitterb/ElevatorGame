@@ -66,6 +66,11 @@ Check(controllerInput is
     { Horizontal: 1, Up: true, Down: false, Fire: true, Crouch: true, Jump: true,
         Interact: true, ActivateRespawnPoint: true },
     "The Xbox stick and face buttons should trigger the agreed gameplay controls.");
+Check(GameplayControls.Read(noKeys, noKeys, Controller(buttons: Buttons.A)) is
+          { Crouch: true, Jump: false } &&
+      GameplayControls.Read(noKeys, noKeys, Controller(buttons: Buttons.B)) is
+          { Crouch: false, Jump: true },
+    "A should crouch and B should jump during gameplay.");
 var heldControllerInput = GameplayControls.Read(noKeys, noKeys, controller, controller);
 Check(heldControllerInput is
     { Horizontal: 1, Up: true, Fire: false, Crouch: true, Jump: false,
