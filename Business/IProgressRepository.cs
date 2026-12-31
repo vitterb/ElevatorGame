@@ -1,6 +1,6 @@
 namespace ElevatorAction.Business;
 
-public sealed record RunCheckpoint(int LevelNumber, int Lives);
+public sealed record RunCheckpoint(int LevelNumber, int Lives, int Score = 0);
 public sealed record SavedProgress(IReadOnlyList<int> CompletedLevels, RunCheckpoint? Checkpoint);
 
 public sealed class ProgressConflictException() : IOException(

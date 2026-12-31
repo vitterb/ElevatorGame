@@ -9,6 +9,7 @@ public sealed class GameApi(GameService service)
     public IReadOnlyList<int> SelectableLevels => service.SelectableLevels;
     public bool HasCheatLevelAccess => service.HasCheatLevelAccess;
     public RunCheckpoint? SavedCheckpoint => service.SavedCheckpoint;
+    public IReadOnlyList<HighScoreEntry> HighScores => State.HighScores;
 
     public void Update(GameInput input, float delta) => service.Update(input, delta);
 
@@ -18,4 +19,5 @@ public sealed class GameApi(GameService service)
     public void StartSelectedLevel(int levelNumber) => service.StartSelectedLevel(levelNumber);
     public void ContinueSavedRun() => service.ContinueSavedRun();
     public void RetryProgressSave() => service.RetryProgressSave();
+    public void RefreshHighScores() => service.RefreshHighScores();
 }

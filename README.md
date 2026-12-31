@@ -48,6 +48,10 @@ Accounts are local to this computer. Usernames contain 3–16 ASCII letters or d
 
 Each account saves its completed levels, current level, and remaining lives under `%LOCALAPPDATA%\ElevatorNightShift\profiles`. Choose **Continue** after signing in to restart the saved level with those lives; individual pickups, enemies, and positions are not saved. Progress is saved when starting a run, losing a life, and completing a level. Losing the last life clears the current run but keeps completed levels. **Log Out** lets another player sign in.
 
+### Scoring and high scores
+
+Earn 100 points for each intel file, guard defeated, and entrance sealed, plus 1,000 points for completing a level. Some guard entrances cannot be sealed; their purple indicators and **CANNOT SEAL** prompt distinguish them from sealable entrances. Your score carries through the run and is saved with its checkpoint. When you lose your last life, the run's score and reached level are submitted to the shared top-10 board for this computer. Scores from the special **CHEATER** account are not submitted. Choose **High Scores** from the title menu to view the board, stored locally in `%LOCALAPPDATA%\ElevatorNightShift\high-scores.json`.
+
 For normal accounts, the level-select menu contains only levels you have completed. A new game starts at level one, and replaying a completed level starts with three lives. Either replaces the current saved run after confirmation, without erasing completed levels. The previous shared `progress.json` is left untouched and is not imported into accounts. If saving fails, the game reports the error and lets you press **Enter** to retry.
 
 If another game instance changes the same account's progress, a save conflict stops the older instance from overwriting it. Press **M** to discard that instance's unsaved progress and sign in again to load the latest save, or **Escape** to quit.

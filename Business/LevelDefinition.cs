@@ -1,7 +1,8 @@
 namespace ElevatorAction.Business;
 
 public readonly record struct DoorDefinition(int Floor, float X);
-public readonly record struct EnemyDefinition(int Floor, float Left, float Right, float StartX, bool CanUseElevator = true);
+public readonly record struct EnemyDefinition(int Floor, float Left, float Right, float StartX,
+    bool CanUseElevator = true, bool CanSealEntrance = true);
 public readonly record struct LightDefinition(int Floor, float X, LightKind Kind = LightKind.Lamp);
 public readonly record struct EscalatorDefinition(int LowerFloor, float LowerX, float UpperX);
 public readonly record struct ElevatorDefinition(int BottomFloor, int TopFloor, int StartFloor, float X = GameRules.ElevatorX);

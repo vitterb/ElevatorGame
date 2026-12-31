@@ -36,7 +36,8 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
                 if (progress?.CompletedLevels is null || progress.CompletedLevels.Any(level => level < 1) ||
                     progress.Revision < 0 ||
                     (progress.Checkpoint is not null &&
-                     (progress.Checkpoint.LevelNumber < 1 || progress.Checkpoint.Lives < 1)))
+                     (progress.Checkpoint.LevelNumber < 1 || progress.Checkpoint.Lives < 1 ||
+                      progress.Checkpoint.Score < 0)))
                     throw new InvalidDataException($"Invalid level progress in '{_path}'.");
                 return new ProgressSnapshot(
                     progress with { CompletedLevels = progress.CompletedLevels.Distinct().Order().ToArray() }, true);
@@ -133,7 +134,8 @@ public sealed class FileProgressRepository(string path) : IProgressRepository
 
     private static void ValidateCheckpoint(RunCheckpoint? checkpoint)
     {
-        if (checkpoint is not null && (checkpoint.LevelNumber < 1 || checkpoint.Lives < 1))
+        if (checkpoint is not null &&
+            (checkpoint.LevelNumber < 1 || checkpoint.Lives < 1 || checkpoint.Score < 0))
             throw new ArgumentOutOfRangeException(nameof(checkpoint));
     }
 

@@ -25,13 +25,19 @@ public sealed class GameService
     private const float Gravity = 900f;
     private const float ChandelierGravity = 500f;
 
-    private enum PendingSave { None, Checkpoint, Completion }
+    private enum PendingSave { None, Checkpoint, Completion, HighScore }
+    private readonly IHighScoreRepository? _highScoreRepository;
+    private readonly string? _playerName;
+    private bool _highScoreRecorded;
 
     public GameService(ILevelRepository levelRepository, IProgressRepository progressRepository,
-        bool allowCheatLevels = false, Random? random = null)
+        bool allowCheatLevels = false, Random? random = null, string? playerName = null,
+        IHighScoreRepository? highScoreRepository = null)
     {
         _levelRepository = levelRepository;
         _progressRepository = progressRepository;
+        _playerName = playerName;
+        _highScoreRepository = highScoreRepository;
         _random = random ?? Random.Shared;
         _allowCheatLevels = allowCheatLevels;
         var progress = progressRepository.LoadProgress();
@@ -145,7 +151,7 @@ public sealed class GameService
             var location = (enemy.Floor, enemy.StartX);
             if (!spawnPoints.TryGetValue(location, out var spawnPoint))
             {
-                spawnPoint = new SpawnPoint(enemy.Floor, enemy.StartX);
+                spawnPoint = new SpawnPoint(enemy.Floor, enemy.StartX, enemy.CanSealEntrance);
                 spawnPoints.Add(location, spawnPoint);
                 _state.MutableSpawnPoints.Add(spawnPoint);
             }
@@ -376,12 +382,16 @@ public sealed class GameService
         if (input.Interact && _state.JumpHeight < 25f)
         {
             var spawnPoint = _state.SpawnPoints
-                .Where(point => !point.Closed && Math.Abs(_state.FloorPosition - point.Floor) < 0.2f &&
+                .Where(point => point.CanSeal && !point.Closed &&
+                                Math.Abs(_state.FloorPosition - point.Floor) < 0.2f &&
                                 Math.Abs(_state.PlayerX - point.X) <= GameRules.SpawnInteractionRadius)
                 .OrderBy(point => Math.Abs(_state.PlayerX - point.X))
                 .FirstOrDefault();
             if (spawnPoint is not null)
+            {
                 spawnPoint.Closed = true;
+                _state.Score = checked(_state.Score + GameRules.SealedEntranceScore);
+            }
         }
 
         if (input.ActivateRespawnPoint && _state.JumpHeight == 0f && _jumpVelocity == 0f &&
@@ -405,6 +415,7 @@ public sealed class GameService
                 door.Collected = true;
                 _state.Intel++;
                 _state.IntelCollectedThisUpdate++;
+                _state.Score = checked(_state.Score + GameRules.IntelScore);
             }
         }
 
@@ -813,6 +824,7 @@ public sealed class GameService
     {
         enemy.Defeated = true;
         _state.EnemiesDefeatedThisUpdate++;
+        _state.Score = checked(_state.Score + GameRules.EnemyDefeatScore);
         enemy.DefeatedAt = _state.AnimationTime;
         enemy.Moving = false;
         enemy.RespawnRemaining = GameRules.RespawnDelayForLevel(_state.LevelNumber);
@@ -885,14 +897,18 @@ public sealed class GameService
         _shaftFallVelocity = 0f;
         if (_state.Lives <= 0)
             _state.Lost = true;
-        SaveCheckpoint(_state.Lost ? null : new RunCheckpoint(_state.LevelNumber, _state.Lives));
+        SaveCheckpoint(_state.Lost ? null : new RunCheckpoint(_state.LevelNumber, _state.Lives, _state.Score));
+        if (_state.Lost && _state.ProgressError is null)
+            RecordHighScore();
     }
 
     public void Reset()
     {
         _state.Lives = 3;
+        _state.Score = 0;
+        _highScoreRecorded = false;
         LoadLevel(1);
-        SaveCheckpoint(new RunCheckpoint(_state.LevelNumber, _state.Lives));
+        SaveCheckpoint(new RunCheckpoint(_state.LevelNumber, _state.Lives, _state.Score));
     }
 
     public void NextLevel()
@@ -919,14 +935,18 @@ public sealed class GameService
     private void StartLevel(int levelNumber)
     {
         _state.Lives = 3;
+        _state.Score = 0;
+        _highScoreRecorded = false;
         LoadLevel(levelNumber);
-        SaveCheckpoint(new RunCheckpoint(_state.LevelNumber, _state.Lives));
+        SaveCheckpoint(new RunCheckpoint(_state.LevelNumber, _state.Lives, _state.Score));
     }
 
     public void ContinueSavedRun()
     {
         var checkpoint = _checkpoint ?? throw new InvalidOperationException("There is no saved run to continue.");
         _state.Lives = checkpoint.Lives;
+        _state.Score = checkpoint.Score;
+        _highScoreRecorded = false;
         LoadLevel(checkpoint.LevelNumber);
     }
 
@@ -940,14 +960,21 @@ public sealed class GameService
             case PendingSave.Completion:
                 CompleteLevel();
                 break;
+            case PendingSave.HighScore:
+                RecordHighScore();
+                break;
             default:
                 throw new InvalidOperationException("There is no progress save to retry.");
         }
+        if (_state.Lost && _state.ProgressError is null)
+            RecordHighScore();
     }
 
     private void CompleteLevel()
     {
-        var nextCheckpoint = new RunCheckpoint(checked(_state.LevelNumber + 1), checked(_state.Lives + 1));
+        var completedScore = checked(_state.Score + GameRules.LevelCompletionScore);
+        var nextCheckpoint = new RunCheckpoint(checked(_state.LevelNumber + 1), checked(_state.Lives + 1),
+            completedScore);
         try
         {
             _completedLevels = _progressRepository.RecordCompletedLevel(_state.LevelNumber, nextCheckpoint);
@@ -962,8 +989,53 @@ public sealed class GameService
         _pendingSave = PendingSave.None;
         _state.ProgressError = null;
         _state.ProgressConflict = false;
+        _state.Score = completedScore;
         _state.Lives++;
         _state.Won = true;
+    }
+
+    public void RefreshHighScores()
+    {
+        if (_highScoreRepository is null)
+        {
+            _state.HighScores = Array.Empty<HighScoreEntry>();
+            _state.HighScoreError = "High scores are unavailable.";
+            return;
+        }
+
+        try
+        {
+            _state.HighScores = _highScoreRepository.LoadHighScores();
+            _state.HighScoreError = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _state.HighScoreError = exception.Message;
+            Console.Error.WriteLine($"Unable to load high scores: {exception.Message}");
+        }
+    }
+
+    private void RecordHighScore()
+    {
+        if (_highScoreRecorded || _allowCheatLevels || _highScoreRepository is null ||
+            string.IsNullOrEmpty(_playerName) || _state.Score == 0)
+            return;
+
+        try
+        {
+            _highScoreRepository.RecordHighScore(new HighScoreEntry(_playerName, _state.Score, _state.LevelNumber));
+            _highScoreRecorded = true;
+            _pendingSave = PendingSave.None;
+            _state.ProgressError = null;
+            _state.ProgressConflict = false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _pendingSave = PendingSave.HighScore;
+            _state.ProgressError = exception.Message;
+            _state.ProgressConflict = false;
+            Console.Error.WriteLine($"Unable to save high score: {exception.Message}");
+        }
     }
 
     private void SaveCheckpoint(RunCheckpoint? checkpoint)
@@ -1023,6 +1095,7 @@ public sealed class GameService
         _state.ShotsFiredThisUpdate = 0;
         _state.EnemiesDefeatedThisUpdate = 0;
         _state.IntelCollectedThisUpdate = 0;
+        _state.HighScoreError = null;
         _state.Won = false;
         _state.Lost = false;
         _state.GetawayElapsed = null;

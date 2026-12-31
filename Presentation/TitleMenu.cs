@@ -8,6 +8,7 @@ public enum TitleAction
     Resume,
     LevelSelect,
     PlaySelectedLevel,
+    HighScores,
     Credits,
     LogOut,
     Exit
@@ -18,15 +19,16 @@ public readonly record struct TitleSelection(TitleAction Action, int LevelNumber
 public sealed class TitleMenu
 {
     private static readonly TitleAction[] InitialOptions =
-        { TitleAction.NewGame, TitleAction.LevelSelect, TitleAction.Credits, TitleAction.LogOut, TitleAction.Exit };
+        { TitleAction.NewGame, TitleAction.LevelSelect, TitleAction.HighScores, TitleAction.Credits, TitleAction.LogOut, TitleAction.Exit };
     private static readonly TitleAction[] SavedOptions =
-        { TitleAction.Continue, TitleAction.NewGame, TitleAction.LevelSelect, TitleAction.Credits, TitleAction.LogOut, TitleAction.Exit };
+        { TitleAction.Continue, TitleAction.NewGame, TitleAction.LevelSelect, TitleAction.HighScores, TitleAction.Credits, TitleAction.LogOut, TitleAction.Exit };
     private static readonly TitleAction[] ResumeOptions =
-        { TitleAction.Resume, TitleAction.NewGame, TitleAction.LevelSelect, TitleAction.Credits, TitleAction.LogOut, TitleAction.Exit };
+        { TitleAction.Resume, TitleAction.NewGame, TitleAction.LevelSelect, TitleAction.HighScores, TitleAction.Credits, TitleAction.LogOut, TitleAction.Exit };
 
     public bool CanResume { get; private set; }
     public bool HasSavedRun { get; private set; }
     public bool IsLevelSelect { get; private set; }
+    public bool IsShowingHighScores { get; private set; }
     public int SelectedOption { get; private set; }
     public int SelectedLevelIndex { get; private set; }
     public IReadOnlyList<TitleAction> Options => CanResume ? ResumeOptions : HasSavedRun ? SavedOptions : InitialOptions;
@@ -36,12 +38,17 @@ public sealed class TitleMenu
         CanResume = canResume;
         HasSavedRun = hasSavedRun;
         IsLevelSelect = false;
+        IsShowingHighScores = false;
         SelectedOption = 0;
         SelectedLevelIndex = 0;
     }
 
+    public void ShowHighScores() => IsShowingHighScores = true;
+
     public void Move(int direction, IReadOnlyList<int> selectableLevels)
     {
+        if (IsShowingHighScores)
+            return;
         if (IsLevelSelect)
         {
             if (selectableLevels.Count > 0)
@@ -69,6 +76,11 @@ public sealed class TitleMenu
 
     public bool Back()
     {
+        if (IsShowingHighScores)
+        {
+            IsShowingHighScores = false;
+            return true;
+        }
         if (!IsLevelSelect)
             return false;
         IsLevelSelect = false;

@@ -453,6 +453,10 @@ public sealed class ElevatorGame : Game
                 if (_getawayVictoryPlayer.State == SoundState.Paused)
                     _getawayVictoryPlayer.Resume();
                 break;
+            case TitleAction.HighScores:
+                _api.RefreshHighScores();
+                _titleMenu.ShowHighScores();
+                break;
             case TitleAction.Credits:
                 _showCredits = true;
                 break;
@@ -603,6 +607,11 @@ public sealed class ElevatorGame : Game
             Text("ESC / B TO BACK", 45, 446, 1, new Color(174, 193, 195));
             return;
         }
+        if (_titleMenu.IsShowingHighScores)
+        {
+            DrawHighScores();
+            return;
+        }
 
         for (var index = 0; index < _titleMenu.Options.Count; index++)
         {
@@ -614,16 +623,40 @@ public sealed class ElevatorGame : Game
                 TitleAction.Continue => "CONTINUE",
                 TitleAction.NewGame => "START GAME",
                 TitleAction.LevelSelect => "LEVEL SELECT",
+                TitleAction.HighScores => "HIGH SCORES",
                 TitleAction.Credits => "CREDITS",
                 TitleAction.LogOut => "LOG OUT",
                 TitleAction.Exit => "EXIT GAME",
                 _ => throw new InvalidOperationException("Invalid title menu option.")
             };
             if (selected)
-                Text(">", 45, 283 + index * 30, 2, color);
-            Text(label, 65, 283 + index * 30, 2, color);
+                Text(">", 45, 283 + index * 25, 2, color);
+            Text(label, 65, 283 + index * 25, 2, color);
         }
         Text("UP DOWN / DPAD   ENTER / A", 45, 456, 1, new Color(174, 193, 195));
+    }
+
+    private void DrawHighScores()
+    {
+        Fill(145, 85, 670, 400, new Color(5, 12, 24, 235));
+        Text("HIGH SCORES", 355, 108, 3, new Color(238, 198, 129));
+        Text("RANK PLAYER              SCORE     LEVEL", 190, 145, 1, new Color(112, 225, 222));
+        if (State.HighScoreError is not null)
+            Text("HIGH SCORES UNAVAILABLE", 300, 225, 2, new Color(240, 121, 105));
+        else if (State.HighScores.Count == 0)
+            Text("NO SCORES YET", 390, 225, 2, Color.White);
+        else
+        {
+            for (var index = 0; index < State.HighScores.Count; index++)
+            {
+                var entry = State.HighScores[index];
+                var y = 172 + index * 27;
+                Text($"{index + 1,2}. {entry.PlayerName}", 190, y, 1, Color.White);
+                Text(entry.Score.ToString(), 520, y, 1, new Color(255, 213, 135));
+                Text(entry.LevelNumber.ToString(), 740, y, 1, new Color(255, 213, 135));
+            }
+        }
+        Text("ESC / B TO BACK", 390, 457, 1, new Color(174, 193, 195));
     }
 
     private void DrawLogin()
@@ -889,19 +922,25 @@ public sealed class ElevatorGame : Game
                     Fill(x - 9, y - 39 + offset, 18, 3, new Color(139, 112, 62));
             }
 
-            else
+            else if (point.CanSeal)
             {
                 Glow(x, y - 48, 28, 20, new Color(239, 96, 71) * 0.6f);
             }
+            else
+                Glow(x, y - 48, 28, 20, new Color(162, 139, 218) * 0.6f);
             Fill(x - 5, y - 48, 10, 3,
-                point.Closed ? new Color(111, 201, 164) : new Color(238, 105, 78));
+                point.Closed ? new Color(111, 201, 164) :
+                point.CanSeal ? new Color(238, 105, 78) : new Color(177, 154, 235));
 
             if (!point.Closed && State.JumpHeight < 25f &&
                 Math.Abs(State.FloorPosition - point.Floor) < 0.2f &&
                 Math.Abs(State.PlayerX - point.X) <= SpawnInteractionRadius)
             {
-                var prompt = _previousController.IsConnected ? "Y / E SEAL" : "E SEAL";
-                Text(prompt, x - prompt.Length * 3, y - 62, 1, new Color(245, 206, 132));
+                var prompt = point.CanSeal
+                    ? _previousController.IsConnected ? "Y / E SEAL" : "E SEAL"
+                    : "CANNOT SEAL";
+                Text(prompt, x - prompt.Length * 3, y - 62, 1,
+                    point.CanSeal ? new Color(245, 206, 132) : new Color(190, 172, 235));
             }
         }
     }
@@ -1098,7 +1137,8 @@ public sealed class ElevatorGame : Game
         Text("ELEVATOR: NIGHT SHIFT", 22, 13, 2, new Color(112, 225, 222));
         Text($"LEVEL {State.LevelNumber}", 360, 14, 2, new Color(112, 225, 222));
         Text($"INTEL {State.Intel}/{State.RequiredIntel}", 540, 14, 2, new Color(238, 198, 129));
-        Text($"LIVES {State.Lives}", 790, 14, 2, new Color(240, 121, 105));
+        Text($"SCORE {State.Score}", 700, 14, 2, new Color(255, 213, 135));
+        Text($"LIVES {State.Lives}", 850, 14, 2, new Color(240, 121, 105));
 
         var floor = (int)Math.Round(State.FloorPosition);
         Text($"FLOOR {floor + 1}/{State.FloorCount}", 24, 62, 1, new Color(115, 196, 209));
@@ -1133,7 +1173,7 @@ public sealed class ElevatorGame : Game
                 "ROOF: W/S LIFT  A/D EXIT AT FLOOR", 24, 492, 1, new Color(238, 198, 129));
 
         Text(_previousController.IsConnected
-                ? "STICK/DPAD MOVE/LIFT  A JUMP  X FIRE  B CROUCH  Y SEAL  RB CHECKPOINT"
+                ? "STICK/DPAD MOVE/LIFT  B JUMP  X FIRE  A CROUCH  Y SEAL  RB CHECKPOINT"
                 : "A/D MOVE   W/S LIFT/STAIRS   ALT JUMP   SPACE FIRE   C/CTRL CROUCH   E SEAL",
             24, 510, 1, new Color(119, 145, 165));
         Text($"PLAYER {_login.Username}", 545, 510, 1, new Color(119, 145, 165));

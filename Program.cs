@@ -12,7 +12,9 @@ internal static class Program
     {
         var profilesPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ElevatorNightShift", "profiles");
-        var accounts = new AccountApi(new FileAccountRepository(profilesPath), new LevelRepository());
+        var highScoresPath = Path.Combine(Path.GetDirectoryName(profilesPath)!, "high-scores.json");
+        var accounts = new AccountApi(new FileAccountRepository(profilesPath), new LevelRepository(),
+            new FileHighScoreRepository(highScoresPath));
         using var game = new ElevatorGame(accounts);
         game.Run();
     }

@@ -124,6 +124,8 @@ public sealed class LevelRepository : ILevelRepository
             .ToArray();
         var enemies = new List<EnemyDefinition>();
         var remaining = guardCount;
+        // Keep one in every four generated entrances unsealable, consistently for each level.
+        var guardIndex = 0;
         while (remaining > 0)
         {
             var count = Math.Min(remaining, floorCount - 2);
@@ -135,7 +137,8 @@ public sealed class LevelRepository : ILevelRepository
                         Math.Abs(wall.X - x) >= GameRules.WallHalfWidth + GameRules.CharacterWallRadius) &&
                     doors.All(door => door.Floor != floor || Math.Abs(door.X - x) >= 80f) &&
                     enemies.All(enemy => enemy.Floor != floor || Math.Abs(enemy.StartX - x) >= 30f)).ToArray();
-                enemies.Add(new EnemyDefinition(floor, 48f, 912f, positions[random.Next(positions.Length)]));
+                enemies.Add(new EnemyDefinition(floor, 48f, 912f, positions[random.Next(positions.Length)],
+                    CanSealEntrance: guardIndex++ % 4 != 0));
             }
             remaining -= count;
         }

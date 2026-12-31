@@ -20,6 +20,10 @@ public static class GameRules
     public const float EscalatorEntranceRadius = 18f;
     public const float EscalatorLandingSeparation = 100f;
     public const int RequiredIntel = 4;
+    public const int IntelScore = 100;
+    public const int EnemyDefeatScore = 100;
+    public const int SealedEntranceScore = 100;
+    public const int LevelCompletionScore = 1000;
     public const float StandingShotHeight = 30f;
     public const float CrouchingShotHeight = 13f;
     public const float CrouchingHeight = 24f;
@@ -149,6 +153,7 @@ public sealed class GameState
     public bool IsFallingInElevatorShaft { get; internal set; }
     public int Intel { get; internal set; }
     public int RequiredIntel { get; internal set; } = GameRules.RequiredIntel;
+    public int Score { get; internal set; }
     public int Lives { get; internal set; } = 3;
     public int LevelNumber { get; internal set; } = 1;
     public int FloorCount { get; internal set; } = GameRules.FloorCount;
@@ -157,6 +162,8 @@ public sealed class GameState
     public bool GetawayStartedThisUpdate { get; internal set; }
     public string? ProgressError { get; internal set; }
     public bool ProgressConflict { get; internal set; }
+    public IReadOnlyList<HighScoreEntry> HighScores { get; internal set; } = Array.Empty<HighScoreEntry>();
+    public string? HighScoreError { get; internal set; }
     public bool Won { get; internal set; }
     public bool Lost { get; internal set; }
 }
@@ -205,10 +212,11 @@ public sealed class RespawnPoint(int floor, float x, float respawnX)
     public float RespawnX { get; } = respawnX;
 }
 
-public sealed class SpawnPoint(int floor, float x)
+public sealed class SpawnPoint(int floor, float x, bool canSeal)
 {
     public int Floor { get; } = floor;
     public float X { get; } = x;
+    public bool CanSeal { get; } = canSeal;
     public bool Closed { get; internal set; }
 }
 
